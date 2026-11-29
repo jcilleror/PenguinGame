@@ -1,14 +1,76 @@
+using System.Collections;
 using Unity.Netcode;
+using Unity.Netcode.Components;
 using UnityEngine;
+using UnityEngine.UI;
 using TMPro;
 
 public class HockeyScoreManager : NetworkBehaviour
 {
     public static HockeyScoreManager Instance { get; private set; }
 
+    public enum MatchState
+    {
+        WaitingForPlayers,
+        Countdown,
+        Playing,
+        GoalScored,
+        GameOver
+    }
+
+    public enum AnnouncementType : byte
+    {
+        None = 0,
+        Count3 = 1,
+        Count2 = 2,
+        Count1 = 3,
+        Start = 4,
+        Go = 5,
+        GoalTeamA = 6,
+        GoalTeamB = 7
+    }
+
+    [Header("Match Rules")]
+    [SerializeField]
+    private int goalsToWin = 2;
+    [SerializeField]
+    private int requiredPlayersToStart = 2;
+
     [Header("Scoreboard UI (World Space)")]
     [SerializeField]
     private TextMeshProUGUI scoreText;
+
+    [Header("Match HUD (Screen Space Overlay)")]
+    [SerializeField]
+    private Image centerAnnouncementImage;
+    [SerializeField]
+    private TextMeshProUGUI waitingStatusText;
+    [SerializeField]
+    private GameObject endGamePanel;
+    [SerializeField]
+    private Image winnerBannerImage;
+    [SerializeField]
+    private Button restartButton;
+
+    [Header("Announcement Sprites (Assign your PNG Sprites)")]
+    [SerializeField]
+    private Sprite count3Sprite;
+    [SerializeField]
+    private Sprite count2Sprite;
+    [SerializeField]
+    private Sprite count1Sprite;
+    [SerializeField]
+    private Sprite startSprite;
+    [SerializeField]
+    private Sprite goSprite;
+    [SerializeField]
+    private Sprite goalTeamASprite;
+    [SerializeField]
+    private Sprite goalTeamBSprite;
+    [SerializeField]
+    private Sprite teamAWinsSprite;
+    [SerializeField]
+    private Sprite teamBWinsSprite;
 
     [Header("Puck Reset Settings")]
     [SerializeField]
@@ -16,7 +78,7 @@ public class HockeyScoreManager : NetworkBehaviour
     [SerializeField]
     private Transform centerFaceoffPoint;
     [SerializeField]
-    private float resetDelay = 1.5f;
+    private float goalCelebrationDelay = 1.5f;
 
     [Header("Team Spawn Points (Set Y >= 1.2)")]
     [SerializeField]
@@ -24,12 +86,12 @@ public class HockeyScoreManager : NetworkBehaviour
     [SerializeField]
     private Transform[] teamBSpawns;
 
-    // Networked scores synchronized across all players
     private NetworkVariable<int> teamAScore = new NetworkVariable<int>(0);
     private NetworkVariable<int> teamBScore = new NetworkVariable<int>(0);
+    private NetworkVariable<MatchState> currentMatchState = new NetworkVariable<MatchState>(MatchState.WaitingForPlayers);
 
-    // Cached references to all spectators in the stadium
     private StadiumSpectator[] crowdSpectators;
+    private bool countdownRunning = false;
 
     private void Awake()
     {
@@ -45,6 +107,15 @@ public class HockeyScoreManager : NetworkBehaviour
     {
         UpdateScoreboard();
         CacheSpectators();
+
+        if (endGamePanel != null) endGamePanel.SetActive(false);
+        if (centerAnnouncementImage != null) centerAnnouncementImage.gameObject.SetActive(false);
+        if (waitingStatusText != null) waitingStatusText.gameObject.SetActive(false);
+
+        if (restartButton != null)
+        {
+            restartButton.onClick.AddListener(OnRestartButtonClicked);
+        }
     }
 
     public override void OnNetworkSpawn()
@@ -53,21 +124,100 @@ public class HockeyScoreManager : NetworkBehaviour
 
         teamAScore.OnValueChanged += OnScoreChanged;
         teamBScore.OnValueChanged += OnScoreChanged;
+        currentMatchState.OnValueChanged += OnMatchStateChanged;
 
         UpdateScoreboard();
         CacheSpectators();
+
+        if (IsServer)
+        {
+            NetworkManager.Singleton.OnClientConnectedCallback += OnClientConnected;
+            StartCoroutine(DelayedInitialCheck());
+        }
+        else
+        {
+            ApplyMatchStateUI(currentMatchState.Value);
+        }
+    }
+
+    private IEnumerator DelayedInitialCheck()
+    {
+        // Wait 1 frame so the local host player object finishes spawning
+        yield return null;
+        CheckPlayersAndStartMatch();
     }
 
     public override void OnNetworkDespawn()
     {
         teamAScore.OnValueChanged -= OnScoreChanged;
         teamBScore.OnValueChanged -= OnScoreChanged;
+        currentMatchState.OnValueChanged -= OnMatchStateChanged;
+
+        if (IsServer && NetworkManager.Singleton != null)
+        {
+            NetworkManager.Singleton.OnClientConnectedCallback -= OnClientConnected;
+        }
 
         base.OnNetworkDespawn();
     }
 
-    /// Assigns Team A (even ClientId) or Team B (odd ClientId) and picks an available spawn slot.
-    /// Works identically for 1v1 or 2v2 matches.
+    public bool IsMatchPlayable()
+    {
+        return currentMatchState.Value == MatchState.Playing;
+    }
+
+    private void OnClientConnected(ulong clientId)
+    {
+        if (!IsServer) return;
+        CheckPlayersAndStartMatch();
+    }
+
+    private void CheckPlayersAndStartMatch()
+    {
+        if (!IsServer || countdownRunning) return;
+
+        int connectedCount = NetworkManager.Singleton.ConnectedClientsIds.Count;
+        if (connectedCount >= requiredPlayersToStart && currentMatchState.Value == MatchState.WaitingForPlayers)
+        {
+            HideWaitingTextClientRpc();
+            StartCoroutine(MatchStartCountdownRoutine(true));
+        }
+        else if (currentMatchState.Value == MatchState.WaitingForPlayers)
+        {
+            ShowWaitingTextClientRpc($"WAITING FOR PLAYERS ({connectedCount}/{requiredPlayersToStart})...");
+        }
+    }
+
+    private IEnumerator MatchStartCountdownRoutine(bool isInitialStart)
+    {
+        countdownRunning = true;
+        currentMatchState.Value = MatchState.Countdown;
+
+        ResetPuckPosition();
+        ResetAllPlayersPosition();
+        SetAllPlayersMovementLock(false);
+
+        yield return new WaitForSeconds(0.4f);
+
+        ShowAnnouncementClientRpc(AnnouncementType.Count3);
+        yield return new WaitForSeconds(1f);
+
+        ShowAnnouncementClientRpc(AnnouncementType.Count2);
+        yield return new WaitForSeconds(1f);
+
+        ShowAnnouncementClientRpc(AnnouncementType.Count1);
+        yield return new WaitForSeconds(1f);
+
+        ShowAnnouncementClientRpc(isInitialStart ? AnnouncementType.Start : AnnouncementType.Go);
+        currentMatchState.Value = MatchState.Playing;
+        SetAllPlayersMovementLock(true);
+
+        yield return new WaitForSeconds(0.85f);
+        HideAnnouncementClientRpc();
+
+        countdownRunning = false;
+    }
+
     public Transform GetSpawnPointForClient(ulong clientId)
     {
         bool isTeamA = (clientId % 2 == 0);
@@ -90,34 +240,166 @@ public class HockeyScoreManager : NetworkBehaviour
     private void OnScoreChanged(int previousValue, int newValue)
     {
         UpdateScoreboard();
-        CelebrateAllSpectators();
+        if (newValue > 0)
+        {
+            CelebrateAllSpectators();
+        }
     }
 
-    /// <summary>
-    /// Called by GoalZone when the puck enters a goal.
-    /// </summary>
+    private void OnMatchStateChanged(MatchState previousState, MatchState newState)
+    {
+        ApplyMatchStateUI(newState);
+    }
+
+    private void ApplyMatchStateUI(MatchState state)
+    {
+        if (endGamePanel != null)
+        {
+            endGamePanel.SetActive(state == MatchState.GameOver);
+        }
+
+        if (state == MatchState.GameOver)
+        {
+            if (winnerBannerImage != null)
+            {
+                Sprite winSprite = teamAScore.Value >= goalsToWin ? teamAWinsSprite : teamBWinsSprite;
+                winnerBannerImage.sprite = winSprite;
+                winnerBannerImage.enabled = (winSprite != null);
+            }
+
+            if (restartButton != null)
+            {
+                restartButton.gameObject.SetActive(IsServer);
+            }
+
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
+        }
+        else if (state == MatchState.Playing)
+        {
+            Cursor.lockState = CursorLockMode.Locked;
+            Cursor.visible = false;
+        }
+    }
+
     public void RegisterGoal(bool scoredByTeamA)
     {
         if (!IsServer) return;
+        if (currentMatchState.Value != MatchState.Playing) return;
+
+        currentMatchState.Value = MatchState.GoalScored;
 
         if (scoredByTeamA)
         {
             teamAScore.Value++;
+            ShowAnnouncementClientRpc(AnnouncementType.GoalTeamA);
         }
         else
         {
             teamBScore.Value++;
+            ShowAnnouncementClientRpc(AnnouncementType.GoalTeamB);
         }
 
-        // Schedule both puck and players reset for the next faceoff
-        Invoke(nameof(ResetRoundPositions), resetDelay);
+        StartCoroutine(PostGoalRoutine());
+    }
+
+    private IEnumerator PostGoalRoutine()
+    {
+        yield return new WaitForSeconds(goalCelebrationDelay);
+        HideAnnouncementClientRpc();
+
+        if (teamAScore.Value >= goalsToWin || teamBScore.Value >= goalsToWin)
+        {
+            SetAllPlayersMovementLock(false);
+            ResetPuckPosition();
+            currentMatchState.Value = MatchState.GameOver;
+            yield break;
+        }
+
+        yield return StartCoroutine(MatchStartCountdownRoutine(false));
+    }
+
+    private void OnRestartButtonClicked()
+    {
+        if (!IsServer) return;
+        RestartMatch();
+    }
+
+    public void RestartMatch()
+    {
+        if (!IsServer) return;
+
+        StopAllCoroutines();
+        countdownRunning = false;
+
+        teamAScore.Value = 0;
+        teamBScore.Value = 0;
+
+        StartCoroutine(MatchStartCountdownRoutine(true));
+    }
+
+    [ClientRpc]
+    private void ShowAnnouncementClientRpc(AnnouncementType type)
+    {
+        if (centerAnnouncementImage == null) return;
+
+        Sprite targetSprite = GetSpriteForAnnouncement(type);
+        if (targetSprite != null)
+        {
+            centerAnnouncementImage.sprite = targetSprite;
+            centerAnnouncementImage.gameObject.SetActive(true);
+        }
+        else
+        {
+            centerAnnouncementImage.gameObject.SetActive(false);
+        }
+    }
+
+    private Sprite GetSpriteForAnnouncement(AnnouncementType type)
+    {
+        switch (type)
+        {
+            case AnnouncementType.Count3: return count3Sprite;
+            case AnnouncementType.Count2: return count2Sprite;
+            case AnnouncementType.Count1: return count1Sprite;
+            case AnnouncementType.Start: return startSprite;
+            case AnnouncementType.Go: return goSprite;
+            case AnnouncementType.GoalTeamA: return goalTeamASprite;
+            case AnnouncementType.GoalTeamB: return goalTeamBSprite;
+            default: return null;
+        }
+    }
+
+    [ClientRpc]
+    private void HideAnnouncementClientRpc()
+    {
+        if (centerAnnouncementImage != null)
+        {
+            centerAnnouncementImage.gameObject.SetActive(false);
+        }
+    }
+
+    [ClientRpc]
+    private void ShowWaitingTextClientRpc(string message)
+    {
+        if (waitingStatusText == null) return;
+        waitingStatusText.gameObject.SetActive(true);
+        waitingStatusText.text = message;
+    }
+
+    [ClientRpc]
+    private void HideWaitingTextClientRpc()
+    {
+        if (waitingStatusText != null)
+        {
+            waitingStatusText.gameObject.SetActive(false);
+        }
     }
 
     private void UpdateScoreboard()
     {
         if (scoreText != null)
         {
-            // Custom 7-space stadium format (Team A on the left, Team B on the right)
             scoreText.text = $"{teamAScore.Value}       {teamBScore.Value}";
         }
     }
@@ -141,12 +423,16 @@ public class HockeyScoreManager : NetworkBehaviour
         }
     }
 
-    private void ResetRoundPositions()
+    private void SetAllPlayersMovementLock(bool canMove)
     {
-        if (!IsServer) return;
-
-        ResetPuckPosition();
-        ResetAllPlayersPosition();
+        HockeyPlayerSpawn[] players = FindObjectsByType<HockeyPlayerSpawn>(FindObjectsSortMode.None);
+        foreach (HockeyPlayerSpawn player in players)
+        {
+            if (player != null)
+            {
+                player.SetMovementLockClientRpc(canMove);
+            }
+        }
     }
 
     private void ResetAllPlayersPosition()
@@ -172,11 +458,10 @@ public class HockeyScoreManager : NetworkBehaviour
             puckRb.angularVelocity = Vector3.zero;
         }
 
-        // Slightly raise the spawn point  to prevent clipping into the ice collider
         Vector3 spawnPos = centerFaceoffPoint.position + Vector3.up * 0.2f;
         Quaternion spawnRot = centerFaceoffPoint.rotation;
 
-        if (puckTransform.TryGetComponent<Unity.Netcode.Components.NetworkTransform>(out var netTransform))
+        if (puckTransform.TryGetComponent<NetworkTransform>(out var netTransform) && netTransform.CanCommitToTransform)
         {
             netTransform.Teleport(spawnPos, spawnRot, puckTransform.localScale);
         }
@@ -185,7 +470,6 @@ public class HockeyScoreManager : NetworkBehaviour
             puckTransform.SetPositionAndRotation(spawnPos, spawnRot);
         }
 
-        // Ensure velocity remains zero after teleporting
         if (puckRb != null)
         {
             puckRb.linearVelocity = Vector3.zero;
