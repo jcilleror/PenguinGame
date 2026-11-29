@@ -4,6 +4,10 @@ using UnityEngine;
 
 public class HockeyPlayerSpawn : NetworkBehaviour
 {
+    [Header("Movement Scripts to Freeze During Countdown / Game Over")]
+    [SerializeField]
+    private MonoBehaviour[] movementScriptsToFreeze;
+
     public override void OnNetworkSpawn()
     {
         base.OnNetworkSpawn();
@@ -11,6 +15,7 @@ public class HockeyPlayerSpawn : NetworkBehaviour
         if (IsOwner && HockeyScoreManager.Instance != null)
         {
             TeleportToAssignedSpawn();
+            SetMovementEnabled(HockeyScoreManager.Instance.IsMatchPlayable());
         }
     }
 
@@ -21,10 +26,8 @@ public class HockeyPlayerSpawn : NetworkBehaviour
         Transform spawnPoint = HockeyScoreManager.Instance.GetSpawnPointForClient(OwnerClientId);
         if (spawnPoint != null)
         {
-            // Team A has even ClientId (0, 2...), Team B has odd ClientId (1, 3...)
             bool isTeamA = (OwnerClientId % 2 == 0);
 
-            // Flip 180 degrees on Y ONLY for Team A
             Quaternion targetRotation = isTeamA
                 ? spawnPoint.rotation * Quaternion.Euler(0f, 180f, 0f)
                 : spawnPoint.rotation;
@@ -40,19 +43,46 @@ public class HockeyPlayerSpawn : NetworkBehaviour
         TeleportToAssignedSpawn();
     }
 
+    [ClientRpc]
+    public void SetMovementLockClientRpc(bool canMove)
+    {
+        if (!IsOwner) return;
+        SetMovementEnabled(canMove);
+    }
+
+    public void SetMovementEnabled(bool canMove)
+    {
+        if (movementScriptsToFreeze != null)
+        {
+            foreach (MonoBehaviour script in movementScriptsToFreeze)
+            {
+                if (script != null)
+                {
+                    script.enabled = canMove;
+                }
+            }
+        }
+
+        PenguinBellyDash dash = GetComponentInChildren<PenguinBellyDash>();
+        if (dash != null)
+        {
+            dash.enabled = canMove;
+        }
+    }
+
     private void TeleportTo(Vector3 targetPosition, Quaternion targetRotation)
     {
-        CharacterController cc = GetComponent<CharacterController>();
+        CharacterController cc = GetComponentInChildren<CharacterController>();
         if (cc != null) cc.enabled = false;
 
-        Rigidbody rb = GetComponent<Rigidbody>();
+        Rigidbody rb = GetComponentInChildren<Rigidbody>();
         if (rb != null)
         {
             rb.linearVelocity = Vector3.zero;
             rb.angularVelocity = Vector3.zero;
         }
 
-        if (TryGetComponent<NetworkTransform>(out var netTransform))
+        if (TryGetComponent<NetworkTransform>(out var netTransform) && netTransform.CanCommitToTransform)
         {
             netTransform.Teleport(targetPosition, targetRotation, transform.localScale);
         }
