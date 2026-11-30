@@ -1,5 +1,4 @@
 using System.Collections;
-using System.Collections.Generic;
 using Unity.Netcode;
 using Unity.Netcode.Components;
 using UnityEngine;
@@ -36,14 +35,8 @@ public class HockeyScoreManager : NetworkBehaviour
     private int goalsToWin = 2;
     [SerializeField]
     private int requiredPlayersToStart = 2;
-    [SerializeField]
-    private int maxPlayersPerTeam = 4;
 
-    [Header("Spectator Camera")]
-    [SerializeField]
-    private GameObject spectatorCameraObject;
-
-    [Header("Scoreboard UI")]
+    [Header("Scoreboard UI (World Space)")]
     [SerializeField]
     private TextMeshProUGUI scoreText;
 
@@ -59,7 +52,7 @@ public class HockeyScoreManager : NetworkBehaviour
     [SerializeField]
     private Button restartButton;
 
-    [Header("Announcement Sprites")]
+    [Header("Announcement Sprites (Assign your PNG Sprites)")]
     [SerializeField]
     private Sprite count3Sprite;
     [SerializeField]
@@ -87,7 +80,7 @@ public class HockeyScoreManager : NetworkBehaviour
     [SerializeField]
     private float goalCelebrationDelay = 1.5f;
 
-    [Header("Team Spawn Points")]
+    [Header("Team Spawn Points (Set Y >= 1.2)")]
     [SerializeField]
     private Transform[] teamASpawns;
     [SerializeField]
@@ -118,7 +111,6 @@ public class HockeyScoreManager : NetworkBehaviour
         if (endGamePanel != null) endGamePanel.SetActive(false);
         if (centerAnnouncementImage != null) centerAnnouncementImage.gameObject.SetActive(false);
         if (waitingStatusText != null) waitingStatusText.gameObject.SetActive(false);
-        if (spectatorCameraObject != null) spectatorCameraObject.SetActive(false);
 
         if (restartButton != null)
         {
@@ -150,6 +142,7 @@ public class HockeyScoreManager : NetworkBehaviour
 
     private IEnumerator DelayedInitialCheck()
     {
+        // Wait 1 frame so the local host player object finishes spawning
         yield return null;
         CheckPlayersAndStartMatch();
     }
@@ -173,39 +166,10 @@ public class HockeyScoreManager : NetworkBehaviour
         return currentMatchState.Value == MatchState.Playing;
     }
 
-    public void SetSpectatorCameraActive(bool active)
-    {
-        if (spectatorCameraObject != null)
-        {
-            spectatorCameraObject.SetActive(active);
-        }
-    }
-
     private void OnClientConnected(ulong clientId)
     {
         if (!IsServer) return;
-
-        // If a match is already running and a new player joins mid-game, make them Spectator
-        if (currentMatchState.Value != MatchState.WaitingForPlayers)
-        {
-            StartCoroutine(AssignLateJoinerAsSpectator(clientId));
-            return;
-        }
-
         CheckPlayersAndStartMatch();
-    }
-
-    private IEnumerator AssignLateJoinerAsSpectator(ulong clientId)
-    {
-        yield return null;
-        if (NetworkManager.Singleton.ConnectedClients.TryGetValue(clientId, out var client) && client.PlayerObject != null)
-        {
-            HockeyPlayerSpawn playerSpawn = client.PlayerObject.GetComponent<HockeyPlayerSpawn>();
-            if (playerSpawn != null)
-            {
-                playerSpawn.ServerAssignRole(HockeyPlayerSpawn.PlayerTeamRole.Spectator, 0);
-            }
-        }
     }
 
     private void CheckPlayersAndStartMatch()
@@ -216,64 +180,11 @@ public class HockeyScoreManager : NetworkBehaviour
         if (connectedCount >= requiredPlayersToStart && currentMatchState.Value == MatchState.WaitingForPlayers)
         {
             HideWaitingTextClientRpc();
-            AssignRandomTeams();
             StartCoroutine(MatchStartCountdownRoutine(true));
         }
         else if (currentMatchState.Value == MatchState.WaitingForPlayers)
         {
             ShowWaitingTextClientRpc($"WAITING FOR PLAYERS ({connectedCount}/{requiredPlayersToStart})...");
-        }
-    }
-
-    /// <summary>
-    /// Randomly shuffles all connected players into Team A and Team B (up to 4v4).
-    /// Any odd player out (or players beyond 8) becomes a Spectator with an external camera.
-    /// </summary>
-    public void AssignRandomTeams()
-    {
-        if (!IsServer) return;
-
-        HockeyPlayerSpawn[] allPlayers = FindObjectsByType<HockeyPlayerSpawn>(FindObjectsSortMode.None);
-        List<HockeyPlayerSpawn> shuffledPlayers = new List<HockeyPlayerSpawn>(allPlayers);
-
-        // Fisher-Yates random shuffle
-        for (int i = shuffledPlayers.Count - 1; i > 0; i--)
-        {
-            int randomIndex = Random.Range(0, i + 1);
-            HockeyPlayerSpawn temp = shuffledPlayers[i];
-            shuffledPlayers[i] = shuffledPlayers[randomIndex];
-            shuffledPlayers[randomIndex] = temp;
-        }
-
-        int totalPlayers = shuffledPlayers.Count;
-
-        // Allow solo testing if requiredPlayersToStart == 1 and only 1 player is connected
-        if (totalPlayers == 1 && requiredPlayersToStart == 1)
-        {
-            shuffledPlayers[0].ServerAssignRole(HockeyPlayerSpawn.PlayerTeamRole.TeamA, 0);
-            return;
-        }
-
-        // Balanced teams: floor(totalPlayers / 2), capped at maxPlayersPerTeam (4)
-        int playersPerTeam = Mathf.Min(totalPlayers / 2, maxPlayersPerTeam);
-
-        for (int i = 0; i < totalPlayers; i++)
-        {
-            if (i < playersPerTeam)
-            {
-                // Team A (slots 0..3)
-                shuffledPlayers[i].ServerAssignRole(HockeyPlayerSpawn.PlayerTeamRole.TeamA, i);
-            }
-            else if (i < playersPerTeam * 2)
-            {
-                // Team B (slots 0..3)
-                shuffledPlayers[i].ServerAssignRole(HockeyPlayerSpawn.PlayerTeamRole.TeamB, i - playersPerTeam);
-            }
-            else
-            {
-                // Odd player out or >8 players -> Spectator mode
-                shuffledPlayers[i].ServerAssignRole(HockeyPlayerSpawn.PlayerTeamRole.Spectator, 0);
-            }
         }
     }
 
@@ -307,13 +218,15 @@ public class HockeyScoreManager : NetworkBehaviour
         countdownRunning = false;
     }
 
-    public Transform GetSpawnPointForRole(HockeyPlayerSpawn.PlayerTeamRole role, int slotIndex)
+    public Transform GetSpawnPointForClient(ulong clientId)
     {
-        Transform[] selectedTeamSpawns = (role == HockeyPlayerSpawn.PlayerTeamRole.TeamA) ? teamASpawns : teamBSpawns;
+        bool isTeamA = (clientId % 2 == 0);
+        Transform[] selectedTeamSpawns = isTeamA ? teamASpawns : teamBSpawns;
+
         if (selectedTeamSpawns == null || selectedTeamSpawns.Length == 0) return null;
 
-        int safeIndex = Mathf.Clamp(slotIndex, 0, selectedTeamSpawns.Length - 1);
-        return selectedTeamSpawns[safeIndex];
+        int slotIndex = (int)(clientId / 2) % selectedTeamSpawns.Length;
+        return selectedTeamSpawns[slotIndex];
     }
 
     private void CacheSpectators()
@@ -422,8 +335,6 @@ public class HockeyScoreManager : NetworkBehaviour
         teamAScore.Value = 0;
         teamBScore.Value = 0;
 
-        // Re-shuffle teams randomly for the rematch
-        AssignRandomTeams();
         StartCoroutine(MatchStartCountdownRoutine(true));
     }
 
