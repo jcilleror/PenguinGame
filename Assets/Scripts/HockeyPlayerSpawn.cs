@@ -4,31 +4,146 @@ using UnityEngine;
 
 public class HockeyPlayerSpawn : NetworkBehaviour
 {
-    [Header("Movement Scripts to Freeze During Countdown / Game Over")]
+    public enum PlayerTeamRole : byte
+    {
+        Spectator = 0,
+        TeamA = 1,
+        TeamB = 2
+    }
+
+    [Header("Movement Scripts to Freeze During Countdown / Game Over / Spectator")]
     [SerializeField]
     private MonoBehaviour[] movementScriptsToFreeze;
+
+    [Header("Visuals & Camera to Toggle in Spectator Mode")]
+    [Tooltip("Root visual model (e.g., ClayerPlaceHolder) to hide when spectating")]
+    [SerializeField]
+    private GameObject visualModelRoot;
+    [Tooltip("Player's own camera to disable when spectating")]
+    [SerializeField]
+    private Camera playerCamera;
+
+    private NetworkVariable<PlayerTeamRole> assignedRole = new NetworkVariable<PlayerTeamRole>(PlayerTeamRole.Spectator);
+    private NetworkVariable<int> assignedSlotIndex = new NetworkVariable<int>(0);
+
+    public PlayerTeamRole CurrentRole => assignedRole.Value;
 
     public override void OnNetworkSpawn()
     {
         base.OnNetworkSpawn();
 
-        if (IsOwner && HockeyScoreManager.Instance != null)
+        assignedRole.OnValueChanged += OnRoleChanged;
+        assignedSlotIndex.OnValueChanged += OnSlotChanged;
+
+        if (visualModelRoot == null)
         {
-            TeleportToAssignedSpawn();
-            SetMovementEnabled(HockeyScoreManager.Instance.IsMatchPlayable());
+            Transform visual = transform.Find("ClayerPlaceHolder");
+            if (visual != null) visualModelRoot = visual.gameObject;
+        }
+
+        if (playerCamera == null && IsOwner)
+        {
+            playerCamera = GetComponentInChildren<Camera>(true);
+        }
+
+        ApplyRoleVisualsAndSpawn();
+    }
+
+    public override void OnNetworkDespawn()
+    {
+        assignedRole.OnValueChanged -= OnRoleChanged;
+        assignedSlotIndex.OnValueChanged -= OnSlotChanged;
+        base.OnNetworkDespawn();
+    }
+
+    /// <summary>
+    /// Called on the Server by HockeyScoreManager during random team assignment.
+    /// </summary>
+    public void ServerAssignRole(PlayerTeamRole role, int slotIndex)
+    {
+        if (!IsServer) return;
+        assignedRole.Value = role;
+        assignedSlotIndex.Value = slotIndex;
+        ApplyAssignedRoleClientRpc(role, slotIndex);
+    }
+
+    [ClientRpc]
+    private void ApplyAssignedRoleClientRpc(PlayerTeamRole role, int slotIndex)
+    {
+        ApplyRoleVisualsAndSpawn(role, slotIndex);
+    }
+
+    private void OnRoleChanged(PlayerTeamRole previousValue, PlayerTeamRole newValue)
+    {
+        ApplyRoleVisualsAndSpawn();
+    }
+
+    private void OnSlotChanged(int previousValue, int newValue)
+    {
+        ApplyRoleVisualsAndSpawn();
+    }
+
+    public void ApplyRoleVisualsAndSpawn()
+    {
+        ApplyRoleVisualsAndSpawn(assignedRole.Value, assignedSlotIndex.Value);
+    }
+
+    private void ApplyRoleVisualsAndSpawn(PlayerTeamRole role, int slotIndex)
+    {
+        bool isSpectator = (role == PlayerTeamRole.Spectator);
+
+        // Hide penguin mesh & disable colliders on ALL clients for spectators
+        if (visualModelRoot != null)
+        {
+            visualModelRoot.SetActive(!isSpectator);
+        }
+
+        foreach (Collider col in GetComponentsInChildren<Collider>(true))
+        {
+            col.enabled = !isSpectator;
+        }
+
+        if (!IsOwner) return;
+
+        // Toggle local player camera vs stadium SpectatorCamera
+        if (playerCamera != null)
+        {
+            playerCamera.gameObject.SetActive(!isSpectator);
+        }
+
+        if (HockeyScoreManager.Instance != null)
+        {
+            HockeyScoreManager.Instance.SetSpectatorCameraActive(isSpectator);
+        }
+
+        if (isSpectator)
+        {
+            SetMovementEnabled(false);
+            // Park spectator root safely out of the rink
+            TeleportTo(new Vector3(0f, -20f, 0f), Quaternion.identity);
+        }
+        else
+        {
+            TeleportToAssignedSpawn(role, slotIndex);
+            bool canMove = HockeyScoreManager.Instance != null && HockeyScoreManager.Instance.IsMatchPlayable();
+            SetMovementEnabled(canMove);
         }
     }
 
     public void TeleportToAssignedSpawn()
     {
-        if (HockeyScoreManager.Instance == null) return;
+        TeleportToAssignedSpawn(assignedRole.Value, assignedSlotIndex.Value);
+    }
 
-        Transform spawnPoint = HockeyScoreManager.Instance.GetSpawnPointForClient(OwnerClientId);
+    private void TeleportToAssignedSpawn(PlayerTeamRole role, int slotIndex)
+    {
+        if (role == PlayerTeamRole.Spectator || HockeyScoreManager.Instance == null) return;
+
+        Transform spawnPoint = HockeyScoreManager.Instance.GetSpawnPointForRole(role, slotIndex);
         if (spawnPoint != null)
         {
-            bool isTeamA = (OwnerClientId % 2 == 0);
-
-            Quaternion targetRotation = isTeamA
+            // Keep 180 degree Y flip for Team A so they face the center rink
+            Quaternion targetRotation = (role == PlayerTeamRole.TeamA)
                 ? spawnPoint.rotation * Quaternion.Euler(0f, 180f, 0f)
                 : spawnPoint.rotation;
 
@@ -40,6 +155,7 @@ public class HockeyPlayerSpawn : NetworkBehaviour
     public void ResetToSpawnClientRpc()
     {
         if (!IsOwner) return;
+        if (assignedRole.Value == PlayerTeamRole.Spectator) return;
         TeleportToAssignedSpawn();
     }
 
@@ -47,6 +163,14 @@ public class HockeyPlayerSpawn : NetworkBehaviour
     public void SetMovementLockClientRpc(bool canMove)
     {
         if (!IsOwner) return;
+
+        // Spectators remain locked even during Playing state
+        if (assignedRole.Value == PlayerTeamRole.Spectator)
+        {
+            SetMovementEnabled(false);
+            return;
+        }
+
         SetMovementEnabled(canMove);
     }
 
