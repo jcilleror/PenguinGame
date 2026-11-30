@@ -20,7 +20,8 @@ public class OnlineRoomManager : MonoBehaviour
     [SerializeField] private TMP_Text roomCodeText;
     [SerializeField] private TMP_Text statusText;
 
-    private ISession currentSession;
+    private static ISession currentSession;
+    private ISession subscribedSession;
     private bool isInitialized;
     private bool isBusy;
 
@@ -40,9 +41,13 @@ public class OnlineRoomManager : MonoBehaviour
     private async void Start()
     {
         await InitializeServicesAsync();
+        if (currentSession != null)
+        {
+            SubscribeToSessionEvents(currentSession);
+        }
     }
 
-    private async void OnDestroy()
+    private void OnDestroy()
     {
         if (createRoomButton != null)
         {
@@ -54,7 +59,7 @@ public class OnlineRoomManager : MonoBehaviour
             joinRoomButton.onClick.RemoveListener(OnJoinRoomClicked);
         }
 
-        await LeaveCurrentSessionAsync();
+        UnsubscribeFromSessionEvents(subscribedSession);
     }
 
     /// <summary>
@@ -239,14 +244,20 @@ public class OnlineRoomManager : MonoBehaviour
 
     private void SubscribeToSessionEvents(ISession session)
     {
-        if (session == null)
+        if (session == null || subscribedSession == session)
         {
             return;
+        }
+
+        if (subscribedSession != null)
+        {
+            UnsubscribeFromSessionEvents(subscribedSession);
         }
 
         session.PlayerJoined += HandlePlayerJoined;
         session.PlayerHasLeft += HandlePlayerLeft;
         session.RemovedFromSession += HandleRemovedFromSession;
+        subscribedSession = session;
     }
 
     private void UnsubscribeFromSessionEvents(ISession session)
@@ -259,6 +270,11 @@ public class OnlineRoomManager : MonoBehaviour
         session.PlayerJoined -= HandlePlayerJoined;
         session.PlayerHasLeft -= HandlePlayerLeft;
         session.RemovedFromSession -= HandleRemovedFromSession;
+
+        if (subscribedSession == session)
+        {
+            subscribedSession = null;
+        }
     }
 
     private void HandlePlayerJoined(string playerId)
