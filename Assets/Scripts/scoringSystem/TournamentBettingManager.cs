@@ -63,9 +63,11 @@ public class TournamentBettingManager : NetworkBehaviour
     public static TournamentBettingManager Instance { get; private set; }
 
     public static string LocalPlayerNickname { get; private set; } = string.Empty;
+    public static bool IsReturningFromTournament { get; private set; } = false;
 
     [Header("Tournament Settings")]
     [SerializeField] private int startingFish = 100;
+    [SerializeField] private string lobbySceneName = "Lobby";
     [SerializeField] private List<MinigameCatalogEntry> minigames = new List<MinigameCatalogEntry>();
 
     public NetworkVariable<bool> IsBettingPhaseActive = new NetworkVariable<bool>(false);
@@ -78,6 +80,9 @@ public class TournamentBettingManager : NetworkBehaviour
     public event Action OnAllPlayersReadyToPlay;
 
     private readonly Dictionary<ulong, string> customNicknamesByClient = new Dictionary<ulong, string>();
+    private bool isAdvancingRound = false;
+    private bool returningToLobbyAfterTournament = false;
+    private string activeBettingSceneName = string.Empty;
 
     private void Awake()
     {
@@ -97,9 +102,11 @@ public class TournamentBettingManager : NetworkBehaviour
         PlayersData = new NetworkList<PlayerFishData>();
     }
 
-    /// <summary>
-    /// Stores the nickname entered in the Lobby and synchronizes it with the server if already connected.
-    /// </summary>
+    public static void ConsumeReturnToLobbyFlag()
+    {
+        IsReturningFromTournament = false;
+    }
+
     public static void SetLocalNickname(string nickname)
     {
         if (string.IsNullOrWhiteSpace(nickname))
@@ -130,6 +137,10 @@ public class TournamentBettingManager : NetworkBehaviour
 
         if (IsServer)
         {
+            isAdvancingRound = false;
+            returningToLobbyAfterTournament = false;
+            activeBettingSceneName = string.Empty;
+
             NetworkManager.Singleton.OnClientConnectedCallback += OnClientConnected;
             NetworkManager.Singleton.OnClientDisconnectCallback += OnClientDisconnected;
 
@@ -143,11 +154,9 @@ public class TournamentBettingManager : NetworkBehaviour
                 RegisterPlayerIfMissing(clientId);
             }
 
-            // Support direct scene play in the Editor (e.g., launching directly inside MGparkour or MGIceHokey)
             EvaluateSceneForBetting(SceneManager.GetActiveScene().name);
         }
 
-        // Send the nickname entered in the Lobby as soon as this client spawns on the network
         string nicknameToSend = !string.IsNullOrWhiteSpace(LocalPlayerNickname)
             ? LocalPlayerNickname
             : LobbyUIFlowController.SavedPlayerName;
@@ -241,7 +250,7 @@ public class TournamentBettingManager : NetworkBehaviour
     private string GetFallbackPlayerName(int index)
     {
         char letter = (char)('A' + Mathf.Clamp(index, 0, 25));
-        return $"JUGADOR {letter}";
+        return $"PLAYER {letter}";
     }
 
     private void OnNetworkSceneLoadCompleted(
@@ -251,22 +260,121 @@ public class TournamentBettingManager : NetworkBehaviour
         List<ulong> clientsTimedOut)
     {
         if (!IsServer) return;
+
+        isAdvancingRound = false;
+
+        if (returningToLobbyAfterTournament &&
+            string.Equals(sceneName, lobbySceneName, StringComparison.OrdinalIgnoreCase))
+        {
+            returningToLobbyAfterTournament = false;
+            activeBettingSceneName = string.Empty;
+            IsBettingPhaseActive.Value = false;
+            ActiveCatalogIndex.Value = 0;
+            ResetAllPlayersForNewTournament();
+            return;
+        }
+
         EvaluateSceneForBetting(sceneName);
     }
 
-    /// <summary>
-    /// Checks if the loaded scene belongs to the tournament minigame catalog and opens
-    /// the betting phase immediately if it does not wait for external team assignment.
-    /// </summary>
+    public void StartTournament()
+    {
+        if (!IsServer || minigames == null || minigames.Count == 0) return;
+
+        IsReturningFromTournament = false;
+        isAdvancingRound = false;
+        returningToLobbyAfterTournament = false;
+        activeBettingSceneName = string.Empty;
+        ResetAllPlayersForNewTournament();
+
+        string firstScene = minigames[0].sceneName;
+        if (!string.IsNullOrWhiteSpace(firstScene) && NetworkManager.Singleton.SceneManager != null)
+        {
+            ActiveCatalogIndex.Value = 0;
+            NetworkManager.Singleton.SceneManager.LoadScene(firstScene, LoadSceneMode.Single);
+        }
+    }
+
+    public void AdvanceToNextRound()
+    {
+        if (!IsServer || isAdvancingRound) return;
+        isAdvancingRound = true;
+
+        activeBettingSceneName = string.Empty;
+        IsBettingPhaseActive.Value = false;
+
+        int nextIndex = ActiveCatalogIndex.Value + 1;
+        while (minigames != null && nextIndex < minigames.Count &&
+               (minigames[nextIndex] == null || string.IsNullOrWhiteSpace(minigames[nextIndex].sceneName)))
+        {
+            nextIndex++;
+        }
+
+        if (minigames != null && nextIndex < minigames.Count)
+        {
+            string nextSceneName = minigames[nextIndex].sceneName.Trim();
+            ActiveCatalogIndex.Value = nextIndex;
+
+            if (NetworkManager.Singleton != null && NetworkManager.Singleton.SceneManager != null)
+            {
+                NetworkManager.Singleton.SceneManager.LoadScene(nextSceneName, LoadSceneMode.Single);
+            }
+        }
+        else
+        {
+            returningToLobbyAfterTournament = true;
+            IsReturningFromTournament = true;
+            NotifyReturningToLobbyRpc();
+
+            if (!string.IsNullOrWhiteSpace(lobbySceneName) &&
+                NetworkManager.Singleton != null &&
+                NetworkManager.Singleton.SceneManager != null)
+            {
+                NetworkManager.Singleton.SceneManager.LoadScene(lobbySceneName.Trim(), LoadSceneMode.Single);
+            }
+        }
+    }
+
+    [Rpc(SendTo.Everyone)]
+    private void NotifyReturningToLobbyRpc()
+    {
+        IsReturningFromTournament = true;
+    }
+
+    private void ResetAllPlayersForNewTournament()
+    {
+        if (!IsServer) return;
+
+        for (int i = 0; i < PlayersData.Count; i++)
+        {
+            PlayerFishData data = PlayersData[i];
+            data.FishCount = startingFish;
+            data.BetAmount = 0;
+            data.IsReady = false;
+            data.LastFishDelta = 0;
+            data.AssignedTeam = 0;
+            data.BetTargetId = data.ClientId;
+            PlayersData[i] = data;
+        }
+    }
+
     public void EvaluateSceneForBetting(string sceneName)
     {
         if (!IsServer) return;
+
+        string cleanSceneName = sceneName != null ? sceneName.Trim() : string.Empty;
+
+        if (IsBettingPhaseActive.Value &&
+            string.Equals(activeBettingSceneName, cleanSceneName, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
 
         int foundIndex = -1;
         for (int i = 0; i < minigames.Count; i++)
         {
             if (minigames[i] != null &&
-                string.Equals(minigames[i].sceneName, sceneName, StringComparison.OrdinalIgnoreCase))
+                string.Equals(minigames[i].sceneName?.Trim(), cleanSceneName, StringComparison.OrdinalIgnoreCase))
             {
                 foundIndex = i;
                 break;
@@ -275,9 +383,12 @@ public class TournamentBettingManager : NetworkBehaviour
 
         if (foundIndex < 0)
         {
+            activeBettingSceneName = string.Empty;
             IsBettingPhaseActive.Value = false;
             return;
         }
+
+        IsReturningFromTournament = false;
 
         MinigameCatalogEntry entry = minigames[foundIndex];
         ActiveCatalogIndex.Value = foundIndex;
@@ -287,10 +398,12 @@ public class TournamentBettingManager : NetworkBehaviour
 
         if (!entry.waitForTeamAssignment)
         {
+            activeBettingSceneName = cleanSceneName;
             IsBettingPhaseActive.Value = true;
         }
         else
         {
+            activeBettingSceneName = string.Empty;
             IsBettingPhaseActive.Value = false;
         }
     }
@@ -310,18 +423,15 @@ public class TournamentBettingManager : NetworkBehaviour
         }
     }
 
-    /// <summary>
-    /// Assigns Team A (1), Team B (2), or Spectator (0) to each player based on the
-    /// minigame's spawn/team assignment and opens the team betting screen.
-    /// </summary>
     public void RegisterTeamsAndOpenBetting(IList<ulong> teamAClientIds, IList<ulong> teamBClientIds)
     {
         if (!IsServer) return;
 
+        string currentScene = SceneManager.GetActiveScene().name;
         for (int i = 0; i < minigames.Count; i++)
         {
             if (minigames[i] != null &&
-                string.Equals(minigames[i].sceneName, SceneManager.GetActiveScene().name, StringComparison.OrdinalIgnoreCase))
+                string.Equals(minigames[i].sceneName?.Trim(), currentScene, StringComparison.OrdinalIgnoreCase))
             {
                 ActiveCatalogIndex.Value = i;
                 break;
@@ -351,7 +461,6 @@ public class TournamentBettingManager : NetworkBehaviour
             }
             else
             {
-                // Odd player out or overflow becomes a Spectator and can freely pick Team A or Team B
                 data.AssignedTeam = 0;
                 data.BetTargetId = 1UL;
             }
@@ -359,6 +468,7 @@ public class TournamentBettingManager : NetworkBehaviour
             PlayersData[i] = data;
         }
 
+        activeBettingSceneName = currentScene;
         IsBettingPhaseActive.Value = true;
     }
 
@@ -399,7 +509,6 @@ public class TournamentBettingManager : NetworkBehaviour
             {
                 PlayerFishData data = PlayersData[i];
 
-                // Enforce mandatory self or own-team betting; only spectators in Team mode can freely choose
                 if (CurrentBettingMode.Value == BettingMode.Team)
                 {
                     if (data.AssignedTeam == 1)
@@ -442,13 +551,11 @@ public class TournamentBettingManager : NetworkBehaviour
             }
         }
 
+        activeBettingSceneName = string.Empty;
         IsBettingPhaseActive.Value = false;
         OnAllPlayersReadyToPlay?.Invoke();
     }
 
-    /// <summary>
-    /// Resolves fish payouts at the end of an Individual minigame (e.g., Parkour).
-    /// </summary>
     public void ResolveIndividualMinigame(ulong winnerClientId)
     {
         if (!IsServer) return;
@@ -466,9 +573,6 @@ public class TournamentBettingManager : NetworkBehaviour
         }
     }
 
-    /// <summary>
-    /// Resolves fish payouts at the end of a Team minigame (1 = Team A, 2 = Team B).
-    /// </summary>
     public void ResolveTeamMinigame(byte winningTeam)
     {
         if (!IsServer) return;

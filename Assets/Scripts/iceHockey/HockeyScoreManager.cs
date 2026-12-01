@@ -38,6 +38,8 @@ public class HockeyScoreManager : NetworkBehaviour
     private int requiredPlayersToStart = 2;
     [SerializeField]
     private int maxPlayersPerTeam = 4;
+    [SerializeField]
+    private float postMatchAdvanceDelay = 3.5f;
 
     [Header("Scoreboard UI (World Space)")]
     [SerializeField]
@@ -91,6 +93,7 @@ public class HockeyScoreManager : NetworkBehaviour
     private bool countdownRunning = false;
     private bool bettingOpenedForCurrentMatch = false;
     private bool rewardsResolvedForCurrentMatch = false;
+    private bool allClientsFinishedLoadingScene = false;
 
     private void Awake()
     {
@@ -113,7 +116,7 @@ public class HockeyScoreManager : NetworkBehaviour
 
         if (restartButton != null)
         {
-            restartButton.onClick.AddListener(OnRestartButtonClicked);
+            restartButton.gameObject.SetActive(false);
         }
     }
 
@@ -132,6 +135,11 @@ public class HockeyScoreManager : NetworkBehaviour
         {
             NetworkManager.Singleton.OnClientConnectedCallback += OnClientConnected;
 
+            if (NetworkManager.Singleton.SceneManager != null)
+            {
+                NetworkManager.Singleton.SceneManager.OnLoadEventCompleted += OnNetworkSceneLoadCompleted;
+            }
+
             if (TournamentBettingManager.Instance != null)
             {
                 TournamentBettingManager.Instance.OnAllPlayersReadyToPlay += HandleAllPlayersReadyFromBetting;
@@ -145,10 +153,27 @@ public class HockeyScoreManager : NetworkBehaviour
         }
     }
 
+    private void OnNetworkSceneLoadCompleted(
+        string sceneName,
+        UnityEngine.SceneManagement.LoadSceneMode loadSceneMode,
+        List<ulong> clientsCompleted,
+        List<ulong> clientsTimedOut)
+    {
+        if (!IsServer) return;
+        allClientsFinishedLoadingScene = true;
+        CheckPlayersAndStartMatch();
+    }
+
     private IEnumerator DelayedInitialCheck()
     {
-        // Wait 1 frame so the local host player object finishes spawning
-        yield return null;
+        float waited = 0f;
+        while (!allClientsFinishedLoadingScene && waited < 0.6f)
+        {
+            waited += Time.deltaTime;
+            yield return null;
+        }
+
+        allClientsFinishedLoadingScene = true;
         CheckPlayersAndStartMatch();
     }
 
@@ -163,6 +188,10 @@ public class HockeyScoreManager : NetworkBehaviour
             if (NetworkManager.Singleton != null)
             {
                 NetworkManager.Singleton.OnClientConnectedCallback -= OnClientConnected;
+                if (NetworkManager.Singleton.SceneManager != null)
+                {
+                    NetworkManager.Singleton.SceneManager.OnLoadEventCompleted -= OnNetworkSceneLoadCompleted;
+                }
             }
 
             if (TournamentBettingManager.Instance != null)
@@ -187,7 +216,7 @@ public class HockeyScoreManager : NetworkBehaviour
 
     private void CheckPlayersAndStartMatch()
     {
-        if (!IsServer || countdownRunning) return;
+        if (!IsServer || countdownRunning || !allClientsFinishedLoadingScene) return;
 
         int connectedCount = NetworkManager.Singleton.ConnectedClientsIds.Count;
         if (connectedCount >= requiredPlayersToStart && currentMatchState.Value == MatchState.WaitingForPlayers)
@@ -209,14 +238,9 @@ public class HockeyScoreManager : NetworkBehaviour
         }
     }
 
-    /// <summary>
-    /// Waits until all connected player objects are spawned, assigns balanced random teams
-    /// (up to maxPlayersPerTeam per side, leaving odd/extra players as spectators), teleports
-    /// players to their assigned goal spawns, and opens the betting screen.
-    /// </summary>
     private IEnumerator WaitForPlayersAndBalanceTeamsRoutine()
     {
-        float timeout = 2.0f;
+        float timeout = 2.5f;
         float elapsed = 0f;
 
         while (elapsed < timeout && !AreAllConnectedPlayersSpawned())
@@ -224,6 +248,8 @@ public class HockeyScoreManager : NetworkBehaviour
             elapsed += Time.deltaTime;
             yield return null;
         }
+
+        yield return null;
 
         List<ulong> teamAClientIds = new List<ulong>();
         List<ulong> teamBClientIds = new List<ulong>();
@@ -343,7 +369,7 @@ public class HockeyScoreManager : NetworkBehaviour
 
             if (restartButton != null)
             {
-                restartButton.gameObject.SetActive(IsServer);
+                restartButton.gameObject.SetActive(false);
             }
 
             Cursor.lockState = CursorLockMode.None;
@@ -395,37 +421,18 @@ public class HockeyScoreManager : NetworkBehaviour
             }
 
             currentMatchState.Value = MatchState.GameOver;
+
+            yield return new WaitForSeconds(postMatchAdvanceDelay);
+
+            if (TournamentBettingManager.Instance != null)
+            {
+                TournamentBettingManager.Instance.AdvanceToNextRound();
+            }
+
             yield break;
         }
 
         yield return StartCoroutine(MatchStartCountdownRoutine(false));
-    }
-
-    private void OnRestartButtonClicked()
-    {
-        if (!IsServer) return;
-        RestartMatch();
-    }
-
-    public void RestartMatch()
-    {
-        if (!IsServer) return;
-
-        StopAllCoroutines();
-        countdownRunning = false;
-        bettingOpenedForCurrentMatch = false;
-        rewardsResolvedForCurrentMatch = false;
-
-        if (SceneSpawnManager.Instance != null)
-        {
-            SceneSpawnManager.Instance.ResetTeamLock();
-        }
-
-        teamAScore.Value = 0;
-        teamBScore.Value = 0;
-        currentMatchState.Value = MatchState.WaitingForPlayers;
-
-        CheckPlayersAndStartMatch();
     }
 
     [ClientRpc]
@@ -527,13 +534,62 @@ public class HockeyScoreManager : NetworkBehaviour
 
     private void ResetAllPlayersPosition()
     {
+        if (!IsServer) return;
+
         PlayerSpawnHandler[] players = FindObjectsByType<PlayerSpawnHandler>();
+        List<ulong> clientIds = new List<ulong>();
+        List<Vector3> positions = new List<Vector3>();
+        List<Quaternion> rotations = new List<Quaternion>();
+
         foreach (PlayerSpawnHandler player in players)
         {
-            if (player != null)
+            if (player == null || !player.IsSpawned) continue;
+
+            if (SceneSpawnManager.Instance != null &&
+                player.HasSpawnAssignment &&
+                SceneSpawnManager.Instance.TryGetSafeSpawnTransform(player.AssignedSpawnIndex, out Vector3 safePos, out Quaternion safeRot))
             {
-                player.ResetToSpawnClientRpc();
+                clientIds.Add(player.OwnerClientId);
+                positions.Add(safePos);
+                rotations.Add(safeRot);
             }
+
+            player.ResetToSpawnClientRpc();
+        }
+
+        if (clientIds.Count > 0)
+        {
+            TeleportPlayersDirectClientRpc(clientIds.ToArray(), positions.ToArray(), rotations.ToArray());
+        }
+    }
+
+    [ClientRpc]
+    private void TeleportPlayersDirectClientRpc(ulong[] clientIds, Vector3[] positions, Quaternion[] rotations)
+    {
+        if (NetworkManager.Singleton == null || NetworkManager.Singleton.LocalClient == null) return;
+
+        ulong localId = NetworkManager.Singleton.LocalClientId;
+        NetworkObject localPlayerObj = NetworkManager.Singleton.LocalClient.PlayerObject;
+        if (localPlayerObj == null) return;
+
+        for (int i = 0; i < clientIds.Length; i++)
+        {
+            if (clientIds[i] != localId) continue;
+
+            CharacterController cc = localPlayerObj.GetComponent<CharacterController>();
+            if (cc != null) cc.enabled = false;
+
+            Rigidbody rb = localPlayerObj.GetComponent<Rigidbody>();
+            if (rb != null)
+            {
+                rb.linearVelocity = Vector3.zero;
+                rb.angularVelocity = Vector3.zero;
+            }
+
+            localPlayerObj.transform.SetPositionAndRotation(positions[i], rotations[i]);
+
+            if (cc != null) cc.enabled = true;
+            break;
         }
     }
 
