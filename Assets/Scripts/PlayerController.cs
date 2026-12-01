@@ -20,9 +20,15 @@ public class PlayerController : NetworkBehaviour
     // Variables for the player movement and jump input actions.
     private InputAction playerMoveAction;
     private InputAction playerJumpAction;
+    private InputAction playerAttackAction;
+    private PenguinSlapAttack penguinSlapAttack;
 
     [SerializeField]
     private Transform playerCamera;
+
+    // Animator used to drive this player's locomotion and jump animations.
+    [SerializeField]
+    private Animator animator;
 
     private Vector2 playerMoveAmount;
     [SerializeField]
@@ -44,6 +50,17 @@ public class PlayerController : NetworkBehaviour
     /// Caching these actions avoids repeatedly looking them up during every frame.
     private void Awake()
     {
+        // Find the Animator on the character model if it was not assigned in the Inspector.
+        if (animator == null)
+        {
+            animator = GetComponentInChildren<Animator>();
+        }
+
+        if (animator == null)
+        {
+            Debug.LogWarning("PlayerController could not find an Animator on this player or its children.", this);
+        }
+
         // Resolve actions from the assigned InputActions asset when available.
         if (InputActions != null)
         {
@@ -52,6 +69,7 @@ public class PlayerController : NetworkBehaviour
             {
                 playerMoveAction = playerMap.FindAction("Move", false);
                 playerJumpAction = playerMap.FindAction("Jump", false);
+                playerAttackAction = playerMap.FindAction("Attack", false);
             }
         }
 
@@ -64,6 +82,13 @@ public class PlayerController : NetworkBehaviour
         {
             playerJumpAction = InputSystem.actions.FindAction("Jump");
         }
+
+        if (playerAttackAction == null && InputSystem.actions != null)
+        {
+            playerAttackAction = InputSystem.actions.FindAction("Attack");
+        }
+
+        penguinSlapAttack = GetComponent<PenguinSlapAttack>();
     }
 
 
@@ -77,6 +102,20 @@ public class PlayerController : NetworkBehaviour
             {
                 playerMoveAmount = playerMoveAction.ReadValue<Vector2>();
             }
+
+            if (playerAttackAction != null
+                && playerAttackAction.WasPressedThisFrame()
+                && penguinSlapAttack != null
+                && !penguinSlapAttack.IsStunned)
+            {
+                penguinSlapAttack.RequestSlap();
+            }
+
+            if (penguinSlapAttack != null && penguinSlapAttack.IsStunned)
+            {
+                playerMoveAmount = Vector2.zero;
+            }
+
             PlayerMoveAndRotate();
             Jump();
         }
@@ -99,6 +138,7 @@ public class PlayerController : NetworkBehaviour
             {
                 playerMoveAction = runtimePlayerMap.FindAction("Move", false);
                 playerJumpAction = runtimePlayerMap.FindAction("Jump", false);
+                playerAttackAction = runtimePlayerMap.FindAction("Attack", false);
                 runtimePlayerMap.Enable();
             }
         }
@@ -181,6 +221,16 @@ public class PlayerController : NetworkBehaviour
             // horizontally, allowing the character to fall or land correctly.
             playerCharacterController.Move(verticalMove);
         }
+
+        // Report the actual horizontal speed after movement for the locomotion blend tree.
+        if (animator != null)
+        {
+            Vector3 horizontalVelocity = new Vector3(
+                playerCharacterController.velocity.x,
+                0f,
+                playerCharacterController.velocity.z);
+            animator.SetFloat("Speed", horizontalVelocity.magnitude);
+        }
     }
 
 
@@ -190,13 +240,29 @@ public class PlayerController : NetworkBehaviour
     /// with the configured jump velocity.
     private void Jump()
     {
-        if(playerCharacterController.isGrounded)
+        bool isGrounded = playerCharacterController.isGrounded;
+
+        // Keep the grounded animation parameter synchronized with the controller.
+        if (animator != null)
+        {
+            animator.SetBool("IsGrounded", isGrounded);
+        }
+
+        if(isGrounded)
         {
             // A slight downward force helps maintain contact with uneven ground.
             verticalVelocity = -1f;
 
-            if(playerJumpAction != null && playerJumpAction.WasPressedThisFrame())
+            if(playerJumpAction != null
+                && playerJumpAction.WasPressedThisFrame()
+                && (penguinSlapAttack == null || !penguinSlapAttack.IsStunned))
             {
+                // Trigger the jump animation only when a jump is accepted from the ground.
+                if (animator != null)
+                {
+                    animator.SetTrigger("Jump");
+                }
+
                 verticalVelocity = jumpHeight;
             }
         }

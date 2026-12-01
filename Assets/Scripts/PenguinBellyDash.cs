@@ -36,6 +36,7 @@ public class PenguinBellyDash : NetworkBehaviour
 
     private CharacterController characterController;
     private Rigidbody rb;
+    private PenguinSlapAttack slapAttack;
 
     private bool isDashing = false;
     private float nextDashTime = 0f;
@@ -55,6 +56,7 @@ public class PenguinBellyDash : NetworkBehaviour
         // Search on self or child in case the prefab has a nested player object
         characterController = GetComponentInChildren<CharacterController>();
         rb = GetComponentInChildren<Rigidbody>();
+        slapAttack = GetComponent<PenguinSlapAttack>();
 
         if (visualModel != null)
         {
@@ -71,6 +73,8 @@ public class PenguinBellyDash : NetworkBehaviour
 
         if (!IsOwner) return;
 
+        if (slapAttack != null && slapAttack.IsStunned) return;
+
         if (!isDashing && Time.time >= nextDashTime && IsDashInputPressed())
         {
             StartCoroutine(PerformBellyDash());
@@ -80,7 +84,7 @@ public class PenguinBellyDash : NetworkBehaviour
     private void FixedUpdate()
     {
         // Apply physics velocity in FixedUpdate if the player uses a non-kinematic Rigidbody
-        if (!IsOwner || !isDashing) return;
+        if (!IsOwner || !isDashing || (slapAttack != null && slapAttack.IsStunned)) return;
 
         if (rb != null && !rb.isKinematic && (characterController == null || !characterController.enabled))
         {
@@ -130,7 +134,7 @@ public class PenguinBellyDash : NetworkBehaviour
 
         while (elapsed < dashDuration)
         {
-            if (!IsInHockeyMap()) break;
+            if (!IsInHockeyMap() || (slapAttack != null && slapAttack.IsStunned)) break;
 
             if (characterController != null && characterController.enabled)
             {
