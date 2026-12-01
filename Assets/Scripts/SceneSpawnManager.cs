@@ -253,11 +253,13 @@ public class SceneSpawnManager : MonoBehaviour
             if (assignToTeamA)
             {
                 soloPlayer.SetSpawnAssignment(teamASpawns[0], teamAGroup);
+                soloPlayer.SetTeamAssignment(1);
                 teamAClientIds.Add(soloPlayer.OwnerClientId);
             }
             else
             {
                 soloPlayer.SetSpawnAssignment(teamBSpawns[0], teamBGroup);
+                soloPlayer.SetTeamAssignment(2);
                 teamBClientIds.Add(soloPlayer.OwnerClientId);
             }
 
@@ -272,6 +274,7 @@ public class SceneSpawnManager : MonoBehaviour
             PlayerSpawnHandler playerA = activePlayers[i];
             int spawnIndexA = teamASpawns[i % teamASpawns.Count];
             playerA.SetSpawnAssignment(spawnIndexA, teamAGroup);
+            playerA.SetTeamAssignment(1);
             teamAClientIds.Add(playerA.OwnerClientId);
         }
 
@@ -280,6 +283,7 @@ public class SceneSpawnManager : MonoBehaviour
             PlayerSpawnHandler playerB = activePlayers[teamSize + i];
             int spawnIndexB = teamBSpawns[i % teamBSpawns.Count];
             playerB.SetSpawnAssignment(spawnIndexB, teamBGroup);
+            playerB.SetTeamAssignment(2);
             teamBClientIds.Add(playerB.OwnerClientId);
         }
 
@@ -289,6 +293,7 @@ public class SceneSpawnManager : MonoBehaviour
             PlayerSpawnHandler specPlayer = activePlayers[i];
             int spawnIndexSpec = spectatorSpawns[spectatorIndex % spectatorSpawns.Count];
             specPlayer.SetSpawnAssignment(spawnIndexSpec, -1);
+            specPlayer.SetTeamAssignment(0);
             spectatorIndex++;
         }
 
