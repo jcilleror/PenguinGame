@@ -45,6 +45,10 @@ public class PlayerController : NetworkBehaviour
     private float verticalVelocity = 0f;
     private float gravity = -9.81f;
 
+    // Cached Cinemachine input controller and state tracker for the betting phase lock.
+    private CinemachineInputAxisController cinemachineInput;
+    private bool wasBettingLocked = false;
+
 
     /// Retrieves the input actions used by the controller before gameplay starts.
     /// Caching these actions avoids repeatedly looking them up during every frame.
@@ -93,31 +97,79 @@ public class PlayerController : NetworkBehaviour
 
 
     /// Reads the current movement input and updates movement, rotation, and jumping.
-    /// Unity calls this method once per frame, making it suitable for frame-based
-    /// input processing and character movement.
+    /// Blocks movement, jumping, attacking, and camera rotation while the betting UI is active.
     private void Update()
     {
-        if (IsOwner) {
-            if (playerMoveAction != null)
-            {
-                playerMoveAmount = playerMoveAction.ReadValue<Vector2>();
-            }
+        if (IsOwner)
+        {
+            bool bettingLocked = IsBettingLocked();
+            UpdateBettingLockState(bettingLocked);
 
-            if (playerAttackAction != null
-                && playerAttackAction.WasPressedThisFrame()
-                && penguinSlapAttack != null
-                && !penguinSlapAttack.IsStunned)
-            {
-                penguinSlapAttack.RequestSlap();
-            }
-
-            if (penguinSlapAttack != null && penguinSlapAttack.IsStunned)
+            if (bettingLocked)
             {
                 playerMoveAmount = Vector2.zero;
+            }
+            else
+            {
+                if (playerMoveAction != null)
+                {
+                    playerMoveAmount = playerMoveAction.ReadValue<Vector2>();
+                }
+
+                if (playerAttackAction != null
+                    && playerAttackAction.WasPressedThisFrame()
+                    && penguinSlapAttack != null
+                    && !penguinSlapAttack.IsStunned)
+                {
+                    penguinSlapAttack.RequestSlap();
+                }
+
+                if (penguinSlapAttack != null && penguinSlapAttack.IsStunned)
+                {
+                    playerMoveAmount = Vector2.zero;
+                }
             }
 
             PlayerMoveAndRotate();
             Jump();
+        }
+    }
+
+
+    /// Returns true while the tournament betting phase is active and waiting for all players.
+    private bool IsBettingLocked()
+    {
+        return TournamentBettingManager.Instance != null &&
+               TournamentBettingManager.Instance.IsBettingPhaseActive.Value;
+    }
+
+
+    /// Toggles input maps, Cinemachine look input, and cursor state when entering or leaving the betting phase.
+    private void UpdateBettingLockState(bool bettingLocked)
+    {
+        if (bettingLocked == wasBettingLocked) return;
+        wasBettingLocked = bettingLocked;
+
+        if (runtimePlayerMap != null)
+        {
+            if (bettingLocked) runtimePlayerMap.Disable();
+            else runtimePlayerMap.Enable();
+        }
+
+        if (cinemachineInput != null)
+        {
+            cinemachineInput.enabled = !bettingLocked;
+        }
+
+        if (bettingLocked)
+        {
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
+        }
+        else
+        {
+            Cursor.lockState = CursorLockMode.Locked;
+            Cursor.visible = false;
         }
     }
 
@@ -168,6 +220,7 @@ public class PlayerController : NetworkBehaviour
         if (cinemachineCam != null)
         {
             cinemachineCam.gameObject.SetActive(isLocalPlayer);
+            cinemachineInput = cinemachineCam.GetComponent<CinemachineInputAxisController>();
         }
     }
 
@@ -255,6 +308,7 @@ public class PlayerController : NetworkBehaviour
 
             if(playerJumpAction != null
                 && playerJumpAction.WasPressedThisFrame()
+                && !IsBettingLocked()
                 && (penguinSlapAttack == null || !penguinSlapAttack.IsStunned))
             {
                 // Trigger the jump animation only when a jump is accepted from the ground.

@@ -116,6 +116,8 @@ public class LobbyUIFlowController : MonoBehaviour
             SavedPlayerName = playerNameInput.text.Trim();
         }
 
+        TournamentBettingManager.SetLocalNickname(SavedPlayerName);
+
         if (onlineRoomManager != null)
         {
             await onlineRoomManager.InitializeServicesAsync();
