@@ -17,21 +17,16 @@ public class BoatDepartureController : NetworkBehaviour
     [SerializeField] private TMP_Text countdownText;
     [SerializeField] private bool includeSecondsWord = false;
 
-    [Header("Minigame Scenes")]
+    [Header("Fallback Minigame Scenes (Used only if TournamentBettingManager is absent)")]
     [SerializeField] private List<string> minigameScenes = new List<string>
     {
-        "MGhideAndSike",
-        "MGiceHokey",
-        "MGparkour"
+        "MGparkour",
+        "MGIceHokey"
     };
 
-    // Players currently inside the boat's boarding area.
     private readonly HashSet<GameObject> playersOnBoat = new HashSet<GameObject>();
-
-    // Minigames remaining in the current cycle, preventing repeats until all have been selected.
     private readonly List<string> availableMinigames = new List<string>();
 
-    // Synchronized remaining seconds (-1 when countdown is inactive).
     private readonly NetworkVariable<int> displayedSecondsLeft = new NetworkVariable<int>(
         -1,
         NetworkVariableReadPermission.Everyone,
@@ -44,9 +39,6 @@ public class BoatDepartureController : NetworkBehaviour
 
     private int TotalSeconds => Mathf.Max(1, Mathf.CeilToInt(countdownDuration));
 
-    /// <summary>
-    /// Configures the boarding collider and initializes the minigame selection cycle.
-    /// </summary>
     private void Awake()
     {
         GetComponent<BoxCollider>().isTrigger = true;
@@ -54,26 +46,17 @@ public class BoatDepartureController : NetworkBehaviour
         RefreshCountdownUI(displayedSecondsLeft.Value);
     }
 
-    /// <summary>
-    /// Subscribes to network countdown updates when the object spawns.
-    /// </summary>
     public override void OnNetworkSpawn()
     {
         displayedSecondsLeft.OnValueChanged += HandleSecondsChanged;
         RefreshCountdownUI(displayedSecondsLeft.Value);
     }
 
-    /// <summary>
-    /// Unsubscribes from network countdown updates when the object despawns.
-    /// </summary>
     public override void OnNetworkDespawn()
     {
         displayedSecondsLeft.OnValueChanged -= HandleSecondsChanged;
     }
 
-    /// <summary>
-    /// Starts the departure countdown once every active player is aboard and loads a minigame when it expires.
-    /// </summary>
     private void Update()
     {
         if (!IsServerOrHost() || isTransitioning)
@@ -108,7 +91,17 @@ public class BoatDepartureController : NetworkBehaviour
                 isCountingDown = false;
                 isTransitioning = true;
                 SetNetworkCountdownValue(-1);
-                LaunchMinigame(PickNextMinigameNoRepeat());
+
+                if (TournamentBettingManager.Instance != null &&
+                    NetworkManager.Singleton != null &&
+                    NetworkManager.Singleton.IsListening)
+                {
+                    TournamentBettingManager.Instance.StartTournament();
+                }
+                else
+                {
+                    LaunchMinigame(PickNextMinigameNoRepeat());
+                }
             }
         }
         else if (isCountingDown)
@@ -117,10 +110,6 @@ public class BoatDepartureController : NetworkBehaviour
         }
     }
 
-    /// <summary>
-    /// Adds a player to the boarding set when one of their colliders enters the boat zone.
-    /// </summary>
-    /// <param name="other">The collider that entered the boarding zone.</param>
     private void OnTriggerEnter(Collider other)
     {
         if (!IsServerOrHost() || isTransitioning)
@@ -135,10 +124,6 @@ public class BoatDepartureController : NetworkBehaviour
         }
     }
 
-    /// <summary>
-    /// Removes a player from the boarding set when they leave the boat zone.
-    /// </summary>
-    /// <param name="other">The collider that left the boarding zone.</param>
     private void OnTriggerExit(Collider other)
     {
         if (!IsServerOrHost() || isTransitioning)
@@ -153,11 +138,6 @@ public class BoatDepartureController : NetworkBehaviour
         }
     }
 
-    /// <summary>
-    /// Resolves a collider to its player object using the player controller or configured tag.
-    /// </summary>
-    /// <param name="other">The collider detected by the boarding zone.</param>
-    /// <returns>The root player object, or <see langword="null"/> when the collider is not a player.</returns>
     private GameObject GetPlayerRoot(Collider other)
     {
         PlayerController playerController = other.GetComponentInParent<PlayerController>();
@@ -180,9 +160,6 @@ public class BoatDepartureController : NetworkBehaviour
         return null;
     }
 
-    /// <summary>
-    /// Refills the selection pool with each non-empty configured minigame scene.
-    /// </summary>
     private void RefillMinigamePool()
     {
         availableMinigames.Clear();
@@ -196,10 +173,6 @@ public class BoatDepartureController : NetworkBehaviour
         }
     }
 
-    /// <summary>
-    /// Selects a random minigame without repeating one until every configured scene has been selected.
-    /// </summary>
-    /// <returns>The selected scene name, or an empty string when no scenes are configured.</returns>
     private string PickNextMinigameNoRepeat()
     {
         if (availableMinigames.Count == 0)
@@ -220,9 +193,6 @@ public class BoatDepartureController : NetworkBehaviour
         return chosenScene;
     }
 
-    /// <summary>
-    /// Cancels the countdown and restores its starting duration when a player leaves the boat.
-    /// </summary>
     private void ResetCountdown()
     {
         isCountingDown = false;
@@ -231,10 +201,6 @@ public class BoatDepartureController : NetworkBehaviour
         OnCountdownStateChanged(false);
     }
 
-    /// <summary>
-    /// Updates the synchronized countdown value when spawned on the server, or updates local UI offline.
-    /// </summary>
-    /// <param name="value">Remaining seconds to display, or -1 to hide the countdown.</param>
     private void SetNetworkCountdownValue(int value)
     {
         if (IsSpawned && IsServer)
@@ -247,20 +213,11 @@ public class BoatDepartureController : NetworkBehaviour
         }
     }
 
-    /// <summary>
-    /// Reacts to changes in the synchronized countdown seconds value.
-    /// </summary>
-    /// <param name="previousValue">Previous countdown value.</param>
-    /// <param name="newValue">Updated countdown value.</param>
     private void HandleSecondsChanged(int previousValue, int newValue)
     {
         RefreshCountdownUI(newValue);
     }
 
-    /// <summary>
-    /// Updates the visibility and text of the countdown UI in the format "X de Y".
-    /// </summary>
-    /// <param name="secondsLeft">Remaining seconds to display, or -1 when hidden.</param>
     private void RefreshCountdownUI(int secondsLeft)
     {
         bool show = secondsLeft > 0;
@@ -276,26 +233,18 @@ public class BoatDepartureController : NetworkBehaviour
             if (show)
             {
                 countdownText.text = includeSecondsWord
-                    ? $"{secondsLeft} de {TotalSeconds} segundos"
-                    : $"{secondsLeft} de {TotalSeconds}";
+                    ? $"{secondsLeft} of {TotalSeconds} seconds"
+                    : $"{secondsLeft} of {TotalSeconds}";
             }
         }
     }
 
-    /// <summary>
-    /// Determines whether this instance is allowed to manage the departure flow.
-    /// </summary>
-    /// <returns>True offline or on the network server; otherwise, false.</returns>
     private bool IsServerOrHost()
     {
         NetworkManager networkManager = NetworkManager.Singleton;
         return networkManager == null || !networkManager.IsListening || networkManager.IsServer;
     }
 
-    /// <summary>
-    /// Gets the connected network player count, or counts player controllers when running offline.
-    /// </summary>
-    /// <returns>The number of players currently active in the session.</returns>
     private int GetActivePlayerCount()
     {
         NetworkManager networkManager = NetworkManager.Singleton;
@@ -320,10 +269,6 @@ public class BoatDepartureController : NetworkBehaviour
         return FindObjectsByType<PlayerController>().Length;
     }
 
-    /// <summary>
-    /// Logs when the departure countdown starts or is cancelled.
-    /// </summary>
-    /// <param name="active">Whether the countdown is active.</param>
     private void OnCountdownStateChanged(bool active)
     {
         Debug.Log(active
@@ -331,10 +276,6 @@ public class BoatDepartureController : NetworkBehaviour
             : "Departure countdown cancelled because a player left the boat.");
     }
 
-    /// <summary>
-    /// Loads the selected minigame locally or synchronizes the scene transition through Netcode.
-    /// </summary>
-    /// <param name="sceneName">The configured name of the minigame scene to load.</param>
     private void LaunchMinigame(string sceneName)
     {
         if (string.IsNullOrWhiteSpace(sceneName))
@@ -374,17 +315,12 @@ public class BoatDepartureController : NetworkBehaviour
         SceneManager.LoadScene(loadableSceneName);
     }
 
-    /// <summary>
-    /// Resolves legacy Inspector values to the actual scene names and verifies that the scene can be loaded.
-    /// </summary>
-    /// <param name="sceneName">The configured or legacy minigame scene name.</param>
-    /// <returns>A loadable scene name, or an empty string when no matching scene is available.</returns>
     private string ResolveMinigameSceneName(string sceneName)
     {
         string resolvedSceneName = sceneName switch
         {
             "HideAndSeek" => "MGhideAndSike",
-            "IceHockey" => "MGiceHokey",
+            "IceHockey" => "MGIceHokey",
             "Parkour" => "MGparkour",
             _ => sceneName
         };

@@ -20,6 +20,8 @@ public class SceneSpawnManager : MonoBehaviour
     private Vector3[] spawnRotationOffsets;
     [SerializeField]
     private AllocationMode allocationMode = AllocationMode.Random;
+    [SerializeField]
+    private float verticalSafetyOffset = 0.25f;
 
     public bool IsReady { get; private set; }
 
@@ -117,6 +119,18 @@ public class SceneSpawnManager : MonoBehaviour
         List<ulong> clientsTimedOut)
     {
         EnsureConnectedClientsHavePlayerObjects();
+
+        if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsServer)
+        {
+            PlayerSpawnHandler[] players = FindObjectsByType<PlayerSpawnHandler>();
+            foreach (PlayerSpawnHandler player in players)
+            {
+                if (player != null && player.IsSpawned && !player.HasSpawnAssignment)
+                {
+                    AssignSpawnToPlayer(player);
+                }
+            }
+        }
     }
 
     private void EnsureConnectedClientsHavePlayerObjects()
@@ -183,16 +197,10 @@ public class SceneSpawnManager : MonoBehaviour
             ? availableIndices[Random.Range(0, availableIndices.Count)]
             : availableIndices[0];
 
-        // If balanced teams were already locked for this match, any late joiner becomes a Spectator (-1)
         int group = teamsLocked ? -1 : GetSpawnGroup(selectedIndex);
         player.SetSpawnAssignment(selectedIndex, group);
     }
 
-    /// <summary>
-    /// Randomly shuffles all connected players and splits them into equal-sized Team A and Team B
-    /// (up to maxPlayersPerTeam each). Any odd player out or overflow beyond 2 * maxPlayersPerTeam
-    /// is assigned as a Spectator (-1) so both teams always have the exact same player count.
-    /// </summary>
     public void AssignBalancedTeams(int maxPlayersPerTeam, out List<ulong> teamAClientIds, out List<ulong> teamBClientIds)
     {
         teamAClientIds = new List<ulong>();
@@ -213,7 +221,6 @@ public class SceneSpawnManager : MonoBehaviour
 
         if (activePlayers.Count == 0) return;
 
-        // Fisher-Yates shuffle so any player can randomly land on Team A or Team B
         for (int i = activePlayers.Count - 1; i > 0; i--)
         {
             int swapIndex = Random.Range(0, i + 1);
@@ -239,7 +246,6 @@ public class SceneSpawnManager : MonoBehaviour
         if (teamBSpawns.Count == 0) teamBSpawns = new List<int>(fallbackSpawns);
         if (spectatorSpawns.Count == 0) spectatorSpawns = new List<int>(fallbackSpawns);
 
-        // Solo editor test (1 player): randomly place in Team A or Team B so both sides can be tested
         if (activePlayers.Count == 1)
         {
             PlayerSpawnHandler soloPlayer = activePlayers[0];
@@ -259,7 +265,6 @@ public class SceneSpawnManager : MonoBehaviour
             return;
         }
 
-        // Equal team size capped at maxPlayersPerTeam (e.g., 1v1, 2v2, 3v3, 4v4)
         int teamSize = Mathf.Min(maxPlayersPerTeam, activePlayers.Count / 2);
 
         for (int i = 0; i < teamSize; i++)
@@ -278,7 +283,6 @@ public class SceneSpawnManager : MonoBehaviour
             teamBClientIds.Add(playerB.OwnerClientId);
         }
 
-        // Remaining players (odd player out or > 2 * maxPlayersPerTeam) become Spectators (-1)
         int spectatorIndex = 0;
         for (int i = teamSize * 2; i < activePlayers.Count; i++)
         {
@@ -304,6 +308,21 @@ public class SceneSpawnManager : MonoBehaviour
         }
 
         return spawnPoints[spawnIndex];
+    }
+
+    public bool TryGetSafeSpawnTransform(int spawnIndex, out Vector3 position, out Quaternion rotation)
+    {
+        Transform spawnPoint = GetSpawnPoint(spawnIndex);
+        if (spawnPoint == null)
+        {
+            position = Vector3.up * verticalSafetyOffset;
+            rotation = Quaternion.identity;
+            return false;
+        }
+
+        position = spawnPoint.position + Vector3.up * verticalSafetyOffset;
+        rotation = GetSpawnRotation(spawnIndex);
+        return true;
     }
 
     public Quaternion GetSpawnRotation(int spawnIndex)
@@ -426,10 +445,6 @@ public class SceneSpawnManager : MonoBehaviour
             : 0;
     }
 
-    /// <summary>
-    /// Resolves the two lowest non-negative spawn group IDs configured in spawnGroups as Team A and Team B.
-    /// Any additional group ID (e.g., group 2 or -1) is treated as a Spectator spawn.
-    /// </summary>
     public void GetTeamSpawnGroups(out int teamAGroup, out int teamBGroup)
     {
         teamAGroup = 0;

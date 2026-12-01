@@ -263,7 +263,7 @@ public class BettingScreenUI : MonoBehaviour
     private void UpdateBetSummaryLabel()
     {
         if (currentBetValueText == null) return;
-        currentBetValueText.text = $"{currentBetAmount} peces";
+        currentBetValueText.text = $"{currentBetAmount} fish";
     }
 
     private void SetupSliderRange()
