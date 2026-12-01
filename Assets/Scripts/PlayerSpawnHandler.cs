@@ -1,9 +1,12 @@
 using Unity.Netcode;
 using Unity.Netcode.Components;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 public class PlayerSpawnHandler : NetworkBehaviour
 {
+    private const string HockeySceneName = "MGiceHockey";
+
     [SerializeField]
     private MonoBehaviour[] movementScripts;
     [SerializeField]
@@ -35,6 +38,7 @@ public class PlayerSpawnHandler : NetworkBehaviour
         handledSpawnAssignment = false;
         spawnAssignmentRevision.OnValueChanged += OnSpawnAssignmentChanged;
         assignedTeam.OnValueChanged += OnAssignedTeamChanged;
+        SceneManager.activeSceneChanged += OnActiveSceneChanged;
         if (teamIndicatorRenderer != null)
         {
             defaultTeamRingMaterial = teamIndicatorRenderer.sharedMaterial;
@@ -67,6 +71,7 @@ public class PlayerSpawnHandler : NetworkBehaviour
     {
         spawnAssignmentRevision.OnValueChanged -= OnSpawnAssignmentChanged;
         assignedTeam.OnValueChanged -= OnAssignedTeamChanged;
+        SceneManager.activeSceneChanged -= OnActiveSceneChanged;
         base.OnNetworkDespawn();
     }
 
@@ -114,22 +119,34 @@ public class PlayerSpawnHandler : NetworkBehaviour
         ApplyTeamRingMaterial();
     }
 
+    private void OnActiveSceneChanged(Scene previousScene, Scene newScene)
+    {
+        ApplyTeamRingMaterial();
+    }
+
     private void ApplyTeamRingMaterial()
     {
         if (teamIndicatorRenderer == null) return;
 
-        Material material = assignedTeam.Value == 1
-            ? teamARingMaterial
-            : assignedTeam.Value == 2
-                ? teamBRingMaterial
-                : defaultTeamRingMaterial;
+        bool hasTeam = assignedTeam.Value == 1 || assignedTeam.Value == 2;
+        bool isHockeyScene = string.Equals(
+            SceneManager.GetActiveScene().name,
+            HockeySceneName,
+            System.StringComparison.OrdinalIgnoreCase);
+        teamIndicatorRenderer.enabled = isHockeyScene && hasTeam;
 
+        if (!hasTeam)
+        {
+            if (defaultTeamRingMaterial != null)
+                teamIndicatorRenderer.sharedMaterial = defaultTeamRingMaterial;
+            return;
+        }
+
+        Material material = assignedTeam.Value == 1 ? teamARingMaterial : teamBRingMaterial;
         if (material == null)
         {
-            if (assignedTeam.Value == 1 || assignedTeam.Value == 2)
-            {
-                Debug.LogError($"The ring material for team {assignedTeam.Value} is not assigned on the player prefab.", this);
-            }
+            teamIndicatorRenderer.enabled = false;
+            Debug.LogError($"The ring material for team {assignedTeam.Value} is not assigned on the player prefab.", this);
             return;
         }
 
