@@ -80,12 +80,6 @@ public class HockeyScoreManager : NetworkBehaviour
     [SerializeField]
     private float goalCelebrationDelay = 1.5f;
 
-    [Header("Team Spawn Points (Set Y >= 1.2)")]
-    [SerializeField]
-    private Transform[] teamASpawns;
-    [SerializeField]
-    private Transform[] teamBSpawns;
-
     private NetworkVariable<int> teamAScore = new NetworkVariable<int>(0);
     private NetworkVariable<int> teamBScore = new NetworkVariable<int>(0);
     private NetworkVariable<MatchState> currentMatchState = new NetworkVariable<MatchState>(MatchState.WaitingForPlayers);
@@ -184,6 +178,7 @@ public class HockeyScoreManager : NetworkBehaviour
         }
         else if (currentMatchState.Value == MatchState.WaitingForPlayers)
         {
+            SetAllPlayersMovementLock(false);
             ShowWaitingTextClientRpc($"WAITING FOR PLAYERS ({connectedCount}/{requiredPlayersToStart})...");
         }
     }
@@ -218,22 +213,11 @@ public class HockeyScoreManager : NetworkBehaviour
         countdownRunning = false;
     }
 
-    public Transform GetSpawnPointForClient(ulong clientId)
-    {
-        bool isTeamA = (clientId % 2 == 0);
-        Transform[] selectedTeamSpawns = isTeamA ? teamASpawns : teamBSpawns;
-
-        if (selectedTeamSpawns == null || selectedTeamSpawns.Length == 0) return null;
-
-        int slotIndex = (int)(clientId / 2) % selectedTeamSpawns.Length;
-        return selectedTeamSpawns[slotIndex];
-    }
-
     private void CacheSpectators()
     {
         if (crowdSpectators == null || crowdSpectators.Length == 0)
         {
-            crowdSpectators = FindObjectsByType<StadiumSpectator>(FindObjectsSortMode.None);
+            crowdSpectators = FindObjectsByType<StadiumSpectator>();
         }
     }
 
@@ -425,20 +409,20 @@ public class HockeyScoreManager : NetworkBehaviour
 
     private void SetAllPlayersMovementLock(bool canMove)
     {
-        HockeyPlayerSpawn[] players = FindObjectsByType<HockeyPlayerSpawn>(FindObjectsSortMode.None);
-        foreach (HockeyPlayerSpawn player in players)
+        PlayerSpawnHandler[] players = FindObjectsByType<PlayerSpawnHandler>();
+        foreach (PlayerSpawnHandler player in players)
         {
             if (player != null)
             {
-                player.SetMovementLockClientRpc(canMove);
+                player.SetMovementEnabledClientRpc(canMove);
             }
         }
     }
 
     private void ResetAllPlayersPosition()
     {
-        HockeyPlayerSpawn[] players = FindObjectsByType<HockeyPlayerSpawn>(FindObjectsSortMode.None);
-        foreach (HockeyPlayerSpawn player in players)
+        PlayerSpawnHandler[] players = FindObjectsByType<PlayerSpawnHandler>();
+        foreach (PlayerSpawnHandler player in players)
         {
             if (player != null)
             {

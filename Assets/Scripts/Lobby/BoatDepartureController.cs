@@ -317,7 +317,7 @@ public class BoatDepartureController : NetworkBehaviour
             return networkManager.ConnectedClients.Count;
         }
 
-        return FindObjectsByType<PlayerController>(FindObjectsSortMode.None).Length;
+        return FindObjectsByType<PlayerController>().Length;
     }
 
     /// <summary>

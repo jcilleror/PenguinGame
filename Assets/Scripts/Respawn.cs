@@ -7,22 +7,53 @@ public class Respawn : MonoBehaviour
 
     private void OnTriggerEnter(Collider other)
     {
-        if (other.CompareTag("Player"))
+        GameObject player = FindPlayerObject(other.transform);
+        if (player != null)
         {
-            TeleportToStart(other.gameObject);
+            TeleportToStart(player);
         }
     }
 
     private void OnCollisionEnter(Collision collision)
     {
-        if (collision.gameObject.CompareTag("Player"))
+        GameObject player = FindPlayerObject(collision.transform);
+        if (player != null)
         {
-            TeleportToStart(collision.gameObject);
+            TeleportToStart(player);
         }
+    }
+
+    private GameObject FindPlayerObject(Transform colliderTransform)
+    {
+        PlayerSpawnHandler spawnHandler = colliderTransform.GetComponentInParent<PlayerSpawnHandler>();
+        if (spawnHandler != null)
+        {
+            return spawnHandler.gameObject;
+        }
+
+        Transform current = colliderTransform;
+        while (current != null)
+        {
+            if (current.CompareTag("Player"))
+            {
+                return current.gameObject;
+            }
+
+            current = current.parent;
+        }
+
+        return null;
     }
 
     private void TeleportToStart(GameObject player)
     {
+        PlayerSpawnHandler spawnHandler = player.GetComponentInParent<PlayerSpawnHandler>();
+        if (spawnHandler != null)
+        {
+            spawnHandler.TeleportToAssignedSpawn();
+            return;
+        }
+
         if (startingPoint == null)
         {
             Debug.LogWarning("Starting Point is not assigned in the Respawn script!");
