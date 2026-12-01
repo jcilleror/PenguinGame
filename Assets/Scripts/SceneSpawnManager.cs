@@ -24,6 +24,7 @@ public class SceneSpawnManager : MonoBehaviour
     public bool IsReady { get; private set; }
 
     private NetworkManager subscribedNetworkManager;
+    private bool teamsLocked = false;
 
     private void Awake()
     {
@@ -182,7 +183,117 @@ public class SceneSpawnManager : MonoBehaviour
             ? availableIndices[Random.Range(0, availableIndices.Count)]
             : availableIndices[0];
 
-        player.SetSpawnAssignment(selectedIndex, GetSpawnGroup(selectedIndex));
+        // If balanced teams were already locked for this match, any late joiner becomes a Spectator (-1)
+        int group = teamsLocked ? -1 : GetSpawnGroup(selectedIndex);
+        player.SetSpawnAssignment(selectedIndex, group);
+    }
+
+    /// <summary>
+    /// Randomly shuffles all connected players and splits them into equal-sized Team A and Team B
+    /// (up to maxPlayersPerTeam each). Any odd player out or overflow beyond 2 * maxPlayersPerTeam
+    /// is assigned as a Spectator (-1) so both teams always have the exact same player count.
+    /// </summary>
+    public void AssignBalancedTeams(int maxPlayersPerTeam, out List<ulong> teamAClientIds, out List<ulong> teamBClientIds)
+    {
+        teamAClientIds = new List<ulong>();
+        teamBClientIds = new List<ulong>();
+
+        if (NetworkManager.Singleton == null || !NetworkManager.Singleton.IsServer) return;
+
+        PlayerSpawnHandler[] allPlayers = FindObjectsByType<PlayerSpawnHandler>();
+        List<PlayerSpawnHandler> activePlayers = new List<PlayerSpawnHandler>();
+        foreach (PlayerSpawnHandler p in allPlayers)
+        {
+            if (p != null && p.IsSpawned)
+            {
+                p.ClearSpawnAssignment();
+                activePlayers.Add(p);
+            }
+        }
+
+        if (activePlayers.Count == 0) return;
+
+        // Fisher-Yates shuffle so any player can randomly land on Team A or Team B
+        for (int i = activePlayers.Count - 1; i > 0; i--)
+        {
+            int swapIndex = Random.Range(0, i + 1);
+            PlayerSpawnHandler temp = activePlayers[i];
+            activePlayers[i] = activePlayers[swapIndex];
+            activePlayers[swapIndex] = temp;
+        }
+
+        GetTeamSpawnGroups(out int teamAGroup, out int teamBGroup);
+
+        List<int> teamASpawns = GetShuffledSpawnIndicesForGroup(teamAGroup);
+        List<int> teamBSpawns = GetShuffledSpawnIndicesForGroup(teamBGroup);
+        List<int> spectatorSpawns = GetShuffledSpectatorSpawnIndices(teamAGroup, teamBGroup);
+        List<int> fallbackSpawns = GetAllValidSpawnIndices();
+
+        if (fallbackSpawns.Count == 0)
+        {
+            Debug.LogError($"No spawn points are configured in scene '{gameObject.scene.name}'.", this);
+            return;
+        }
+
+        if (teamASpawns.Count == 0) teamASpawns = new List<int>(fallbackSpawns);
+        if (teamBSpawns.Count == 0) teamBSpawns = new List<int>(fallbackSpawns);
+        if (spectatorSpawns.Count == 0) spectatorSpawns = new List<int>(fallbackSpawns);
+
+        // Solo editor test (1 player): randomly place in Team A or Team B so both sides can be tested
+        if (activePlayers.Count == 1)
+        {
+            PlayerSpawnHandler soloPlayer = activePlayers[0];
+            bool assignToTeamA = (Random.value < 0.5f);
+            if (assignToTeamA)
+            {
+                soloPlayer.SetSpawnAssignment(teamASpawns[0], teamAGroup);
+                teamAClientIds.Add(soloPlayer.OwnerClientId);
+            }
+            else
+            {
+                soloPlayer.SetSpawnAssignment(teamBSpawns[0], teamBGroup);
+                teamBClientIds.Add(soloPlayer.OwnerClientId);
+            }
+
+            teamsLocked = true;
+            return;
+        }
+
+        // Equal team size capped at maxPlayersPerTeam (e.g., 1v1, 2v2, 3v3, 4v4)
+        int teamSize = Mathf.Min(maxPlayersPerTeam, activePlayers.Count / 2);
+
+        for (int i = 0; i < teamSize; i++)
+        {
+            PlayerSpawnHandler playerA = activePlayers[i];
+            int spawnIndexA = teamASpawns[i % teamASpawns.Count];
+            playerA.SetSpawnAssignment(spawnIndexA, teamAGroup);
+            teamAClientIds.Add(playerA.OwnerClientId);
+        }
+
+        for (int i = 0; i < teamSize; i++)
+        {
+            PlayerSpawnHandler playerB = activePlayers[teamSize + i];
+            int spawnIndexB = teamBSpawns[i % teamBSpawns.Count];
+            playerB.SetSpawnAssignment(spawnIndexB, teamBGroup);
+            teamBClientIds.Add(playerB.OwnerClientId);
+        }
+
+        // Remaining players (odd player out or > 2 * maxPlayersPerTeam) become Spectators (-1)
+        int spectatorIndex = 0;
+        for (int i = teamSize * 2; i < activePlayers.Count; i++)
+        {
+            PlayerSpawnHandler specPlayer = activePlayers[i];
+            int spawnIndexSpec = spectatorSpawns[spectatorIndex % spectatorSpawns.Count];
+            specPlayer.SetSpawnAssignment(spawnIndexSpec, -1);
+            spectatorIndex++;
+        }
+
+        teamsLocked = true;
+    }
+
+    public void ResetTeamLock()
+    {
+        teamsLocked = false;
     }
 
     public Transform GetSpawnPoint(int spawnIndex)
@@ -207,21 +318,76 @@ public class SceneSpawnManager : MonoBehaviour
         return spawnPoint.rotation * Quaternion.Euler(offset);
     }
 
-    private List<int> GetAvailableSpawnIndices(PlayerSpawnHandler player)
+    private List<int> GetAllValidSpawnIndices()
     {
-        List<int> allIndices = new List<int>();
-        if (spawnPoints == null) return allIndices;
+        List<int> indices = new List<int>();
+        if (spawnPoints == null) return indices;
 
         for (int i = 0; i < spawnPoints.Length; i++)
         {
             if (spawnPoints[i] != null)
             {
-                allIndices.Add(i);
+                indices.Add(i);
+            }
+        }
+        return indices;
+    }
+
+    private List<int> GetShuffledSpawnIndicesForGroup(int targetGroup)
+    {
+        List<int> result = new List<int>();
+        if (spawnPoints == null) return result;
+
+        for (int i = 0; i < spawnPoints.Length; i++)
+        {
+            if (spawnPoints[i] != null && GetSpawnGroup(i) == targetGroup)
+            {
+                result.Add(i);
             }
         }
 
+        ShuffleIntList(result);
+        return result;
+    }
+
+    private List<int> GetShuffledSpectatorSpawnIndices(int teamAGroup, int teamBGroup)
+    {
+        List<int> result = new List<int>();
+        if (spawnPoints == null) return result;
+
+        for (int i = 0; i < spawnPoints.Length; i++)
+        {
+            if (spawnPoints[i] != null)
+            {
+                int g = GetSpawnGroup(i);
+                if (g != teamAGroup && g != teamBGroup)
+                {
+                    result.Add(i);
+                }
+            }
+        }
+
+        ShuffleIntList(result);
+        return result;
+    }
+
+    private void ShuffleIntList(List<int> list)
+    {
+        for (int i = list.Count - 1; i > 0; i--)
+        {
+            int swap = Random.Range(0, i + 1);
+            int tmp = list[i];
+            list[i] = list[swap];
+            list[swap] = tmp;
+        }
+    }
+
+    private List<int> GetAvailableSpawnIndices(PlayerSpawnHandler player)
+    {
+        List<int> allIndices = GetAllValidSpawnIndices();
         List<int> availableIndices = new List<int>();
         PlayerSpawnHandler[] players = FindObjectsByType<PlayerSpawnHandler>();
+
         foreach (int index in allIndices)
         {
             bool isOccupied = false;
@@ -253,10 +419,36 @@ public class SceneSpawnManager : MonoBehaviour
         return allIndices;
     }
 
-    private int GetSpawnGroup(int spawnIndex)
+    public int GetSpawnGroup(int spawnIndex)
     {
-        return spawnGroups != null && spawnIndex < spawnGroups.Length
+        return spawnGroups != null && spawnIndex >= 0 && spawnIndex < spawnGroups.Length
             ? spawnGroups[spawnIndex]
             : 0;
+    }
+
+    /// <summary>
+    /// Resolves the two lowest non-negative spawn group IDs configured in spawnGroups as Team A and Team B.
+    /// Any additional group ID (e.g., group 2 or -1) is treated as a Spectator spawn.
+    /// </summary>
+    public void GetTeamSpawnGroups(out int teamAGroup, out int teamBGroup)
+    {
+        teamAGroup = 0;
+        teamBGroup = 1;
+
+        if (spawnGroups == null || spawnGroups.Length == 0) return;
+
+        List<int> distinctGroups = new List<int>();
+        for (int i = 0; i < spawnGroups.Length; i++)
+        {
+            int g = spawnGroups[i];
+            if (g >= 0 && !distinctGroups.Contains(g))
+            {
+                distinctGroups.Add(g);
+            }
+        }
+
+        distinctGroups.Sort();
+        if (distinctGroups.Count >= 1) teamAGroup = distinctGroups[0];
+        if (distinctGroups.Count >= 2) teamBGroup = distinctGroups[1];
     }
 }

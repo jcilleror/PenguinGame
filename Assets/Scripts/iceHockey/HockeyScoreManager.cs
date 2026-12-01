@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.Generic;
 using Unity.Netcode;
 using Unity.Netcode.Components;
 using UnityEngine;
@@ -35,6 +36,8 @@ public class HockeyScoreManager : NetworkBehaviour
     private int goalsToWin = 2;
     [SerializeField]
     private int requiredPlayersToStart = 2;
+    [SerializeField]
+    private int maxPlayersPerTeam = 4;
 
     [Header("Scoreboard UI (World Space)")]
     [SerializeField]
@@ -86,6 +89,8 @@ public class HockeyScoreManager : NetworkBehaviour
 
     private StadiumSpectator[] crowdSpectators;
     private bool countdownRunning = false;
+    private bool bettingOpenedForCurrentMatch = false;
+    private bool rewardsResolvedForCurrentMatch = false;
 
     private void Awake()
     {
@@ -126,6 +131,12 @@ public class HockeyScoreManager : NetworkBehaviour
         if (IsServer)
         {
             NetworkManager.Singleton.OnClientConnectedCallback += OnClientConnected;
+
+            if (TournamentBettingManager.Instance != null)
+            {
+                TournamentBettingManager.Instance.OnAllPlayersReadyToPlay += HandleAllPlayersReadyFromBetting;
+            }
+
             StartCoroutine(DelayedInitialCheck());
         }
         else
@@ -147,9 +158,17 @@ public class HockeyScoreManager : NetworkBehaviour
         teamBScore.OnValueChanged -= OnScoreChanged;
         currentMatchState.OnValueChanged -= OnMatchStateChanged;
 
-        if (IsServer && NetworkManager.Singleton != null)
+        if (IsServer)
         {
-            NetworkManager.Singleton.OnClientConnectedCallback -= OnClientConnected;
+            if (NetworkManager.Singleton != null)
+            {
+                NetworkManager.Singleton.OnClientConnectedCallback -= OnClientConnected;
+            }
+
+            if (TournamentBettingManager.Instance != null)
+            {
+                TournamentBettingManager.Instance.OnAllPlayersReadyToPlay -= HandleAllPlayersReadyFromBetting;
+            }
         }
 
         base.OnNetworkDespawn();
@@ -174,12 +193,83 @@ public class HockeyScoreManager : NetworkBehaviour
         if (connectedCount >= requiredPlayersToStart && currentMatchState.Value == MatchState.WaitingForPlayers)
         {
             HideWaitingTextClientRpc();
-            StartCoroutine(MatchStartCountdownRoutine(true));
+
+            if (!bettingOpenedForCurrentMatch)
+            {
+                bettingOpenedForCurrentMatch = true;
+                rewardsResolvedForCurrentMatch = false;
+                SetAllPlayersMovementLock(false);
+                StartCoroutine(WaitForPlayersAndBalanceTeamsRoutine());
+            }
         }
         else if (currentMatchState.Value == MatchState.WaitingForPlayers)
         {
             SetAllPlayersMovementLock(false);
             ShowWaitingTextClientRpc($"WAITING FOR PLAYERS ({connectedCount}/{requiredPlayersToStart})...");
+        }
+    }
+
+    /// <summary>
+    /// Waits until all connected player objects are spawned, assigns balanced random teams
+    /// (up to maxPlayersPerTeam per side, leaving odd/extra players as spectators), teleports
+    /// players to their assigned goal spawns, and opens the betting screen.
+    /// </summary>
+    private IEnumerator WaitForPlayersAndBalanceTeamsRoutine()
+    {
+        float timeout = 2.0f;
+        float elapsed = 0f;
+
+        while (elapsed < timeout && !AreAllConnectedPlayersSpawned())
+        {
+            elapsed += Time.deltaTime;
+            yield return null;
+        }
+
+        List<ulong> teamAClientIds = new List<ulong>();
+        List<ulong> teamBClientIds = new List<ulong>();
+
+        if (SceneSpawnManager.Instance != null)
+        {
+            SceneSpawnManager.Instance.AssignBalancedTeams(maxPlayersPerTeam, out teamAClientIds, out teamBClientIds);
+            ResetAllPlayersPosition();
+        }
+
+        if (TournamentBettingManager.Instance != null)
+        {
+            TournamentBettingManager.Instance.RegisterTeamsAndOpenBetting(teamAClientIds, teamBClientIds);
+        }
+        else
+        {
+            StartCoroutine(MatchStartCountdownRoutine(true));
+        }
+    }
+
+    private bool AreAllConnectedPlayersSpawned()
+    {
+        if (SceneSpawnManager.Instance == null || !SceneSpawnManager.Instance.IsReady)
+            return false;
+
+        int connectedCount = NetworkManager.Singleton.ConnectedClientsIds.Count;
+        PlayerSpawnHandler[] players = FindObjectsByType<PlayerSpawnHandler>();
+        if (players.Length < connectedCount)
+            return false;
+
+        foreach (PlayerSpawnHandler player in players)
+        {
+            if (player == null || !player.IsSpawned)
+                return false;
+        }
+
+        return true;
+    }
+
+    private void HandleAllPlayersReadyFromBetting()
+    {
+        if (!IsServer || countdownRunning) return;
+
+        if (currentMatchState.Value == MatchState.WaitingForPlayers)
+        {
+            StartCoroutine(MatchStartCountdownRoutine(true));
         }
     }
 
@@ -296,6 +386,14 @@ public class HockeyScoreManager : NetworkBehaviour
         {
             SetAllPlayersMovementLock(false);
             ResetPuckPosition();
+
+            if (TournamentBettingManager.Instance != null && !rewardsResolvedForCurrentMatch)
+            {
+                rewardsResolvedForCurrentMatch = true;
+                byte winningTeam = (teamAScore.Value >= goalsToWin) ? (byte)1 : (byte)2;
+                TournamentBettingManager.Instance.ResolveTeamMinigame(winningTeam);
+            }
+
             currentMatchState.Value = MatchState.GameOver;
             yield break;
         }
@@ -315,11 +413,19 @@ public class HockeyScoreManager : NetworkBehaviour
 
         StopAllCoroutines();
         countdownRunning = false;
+        bettingOpenedForCurrentMatch = false;
+        rewardsResolvedForCurrentMatch = false;
+
+        if (SceneSpawnManager.Instance != null)
+        {
+            SceneSpawnManager.Instance.ResetTeamLock();
+        }
 
         teamAScore.Value = 0;
         teamBScore.Value = 0;
+        currentMatchState.Value = MatchState.WaitingForPlayers;
 
-        StartCoroutine(MatchStartCountdownRoutine(true));
+        CheckPlayersAndStartMatch();
     }
 
     [ClientRpc]
