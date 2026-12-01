@@ -6,17 +6,27 @@ public class PlayerSpawnHandler : NetworkBehaviour
 {
     [SerializeField]
     private MonoBehaviour[] movementScripts;
+    [SerializeField]
+    private Renderer teamIndicatorRenderer;
+    [SerializeField]
+    private Material teamARingMaterial;
+    [SerializeField]
+    private Material teamBRingMaterial;
 
     private NetworkVariable<int> assignedSpawnIndex =
         new NetworkVariable<int>(-1, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
     private NetworkVariable<int> assignedSpawnGroup =
         new NetworkVariable<int>(-1, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+    private NetworkVariable<byte> assignedTeam =
+        new NetworkVariable<byte>(0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
     private NetworkVariable<int> spawnAssignmentRevision =
         new NetworkVariable<int>(0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
     private bool handledSpawnAssignment;
+    private Material defaultTeamRingMaterial;
 
     public int AssignedSpawnIndex => assignedSpawnIndex.Value;
     public int AssignedSpawnGroup => assignedSpawnGroup.Value;
+    public byte AssignedTeam => assignedTeam.Value;
     public bool HasSpawnAssignment => AssignedSpawnIndex >= 0;
 
     public override void OnNetworkSpawn()
@@ -24,6 +34,16 @@ public class PlayerSpawnHandler : NetworkBehaviour
         base.OnNetworkSpawn();
         handledSpawnAssignment = false;
         spawnAssignmentRevision.OnValueChanged += OnSpawnAssignmentChanged;
+        assignedTeam.OnValueChanged += OnAssignedTeamChanged;
+        if (teamIndicatorRenderer != null)
+        {
+            defaultTeamRingMaterial = teamIndicatorRenderer.sharedMaterial;
+        }
+        else
+        {
+            Debug.LogError("The TeamIndicator renderer is not assigned on the player prefab.", this);
+        }
+        ApplyTeamRingMaterial();
 
         if (IsServer)
         {
@@ -46,6 +66,7 @@ public class PlayerSpawnHandler : NetworkBehaviour
     public override void OnNetworkDespawn()
     {
         spawnAssignmentRevision.OnValueChanged -= OnSpawnAssignmentChanged;
+        assignedTeam.OnValueChanged -= OnAssignedTeamChanged;
         base.OnNetworkDespawn();
     }
 
@@ -64,6 +85,19 @@ public class PlayerSpawnHandler : NetworkBehaviour
 
         assignedSpawnIndex.Value = -1;
         assignedSpawnGroup.Value = -1;
+        assignedTeam.Value = 0;
+    }
+
+    public void SetTeamAssignment(byte team)
+    {
+        if (!IsServer) return;
+        if (team > 2)
+        {
+            Debug.LogError($"Invalid team assignment '{team}' for player {OwnerClientId}.", this);
+            return;
+        }
+
+        assignedTeam.Value = team;
     }
 
     private void OnSpawnAssignmentChanged(int previousRevision, int newRevision)
@@ -73,6 +107,33 @@ public class PlayerSpawnHandler : NetworkBehaviour
         {
             TeleportToAssignedSpawn();
         }
+    }
+
+    private void OnAssignedTeamChanged(byte previousTeam, byte newTeam)
+    {
+        ApplyTeamRingMaterial();
+    }
+
+    private void ApplyTeamRingMaterial()
+    {
+        if (teamIndicatorRenderer == null) return;
+
+        Material material = assignedTeam.Value == 1
+            ? teamARingMaterial
+            : assignedTeam.Value == 2
+                ? teamBRingMaterial
+                : defaultTeamRingMaterial;
+
+        if (material == null)
+        {
+            if (assignedTeam.Value == 1 || assignedTeam.Value == 2)
+            {
+                Debug.LogError($"The ring material for team {assignedTeam.Value} is not assigned on the player prefab.", this);
+            }
+            return;
+        }
+
+        teamIndicatorRenderer.sharedMaterial = material;
     }
 
     public void TeleportToAssignedSpawn()
