@@ -61,7 +61,7 @@ public class PlayerSpawnHandler : NetworkBehaviour
             }
         }
 
-        if (IsOwner && HasSpawnAssignment && !handledSpawnAssignment)
+        if (IsServer && HasSpawnAssignment && !handledSpawnAssignment)
         {
             TeleportToAssignedSpawn();
         }
@@ -108,7 +108,7 @@ public class PlayerSpawnHandler : NetworkBehaviour
     private void OnSpawnAssignmentChanged(int previousRevision, int newRevision)
     {
         handledSpawnAssignment = HasSpawnAssignment;
-        if (IsOwner && handledSpawnAssignment)
+        if (IsServer && handledSpawnAssignment)
         {
             TeleportToAssignedSpawn();
         }
@@ -155,7 +155,7 @@ public class PlayerSpawnHandler : NetworkBehaviour
 
     public void TeleportToAssignedSpawn()
     {
-        if (!IsOwner || !HasSpawnAssignment || SceneSpawnManager.Instance == null) return;
+        if (!IsServer || !HasSpawnAssignment || SceneSpawnManager.Instance == null) return;
 
         Transform spawnPoint = SceneSpawnManager.Instance.GetSpawnPoint(AssignedSpawnIndex);
         if (spawnPoint == null) return;
@@ -163,31 +163,49 @@ public class PlayerSpawnHandler : NetworkBehaviour
         Teleport(spawnPoint.position, SceneSpawnManager.Instance.GetSpawnRotation(AssignedSpawnIndex));
     }
 
-    [ClientRpc]
-    public void ResetToSpawnClientRpc()
+    public void ResetToSpawn()
     {
-        if (IsOwner)
+        if (IsServer)
         {
             TeleportToAssignedSpawn();
         }
     }
 
+    public void SetMovementEnabled(bool enabled)
+    {
+        if (!IsServer) return;
+
+        PlayerController playerController = GetComponent<PlayerController>();
+        if (playerController != null)
+        {
+            playerController.SetServerMovementEnabled(enabled);
+        }
+
+        SetMovementEnabledClientRpc(enabled);
+    }
+
     [ClientRpc]
-    public void SetMovementEnabledClientRpc(bool enabled)
+    private void SetMovementEnabledClientRpc(bool enabled)
     {
         if (IsOwner)
         {
-            SetMovementEnabled(enabled);
+            SetLocalMovementEnabled(enabled);
         }
     }
 
-    public void SetMovementEnabled(bool enabled)
+    private void SetLocalMovementEnabled(bool enabled)
     {
+        PlayerController playerController = GetComponent<PlayerController>();
+        if (playerController != null)
+        {
+            playerController.SetClientMovementEnabled(enabled);
+        }
+
         if (movementScripts == null) return;
 
         foreach (MonoBehaviour script in movementScripts)
         {
-            if (script != null)
+            if (script != null && script != playerController)
             {
                 script.enabled = enabled;
             }
@@ -196,6 +214,14 @@ public class PlayerSpawnHandler : NetworkBehaviour
 
     public void Teleport(Vector3 position, Quaternion rotation)
     {
+        if (!IsServer) return;
+
+        PlayerController playerController = GetComponent<PlayerController>();
+        if (playerController != null)
+        {
+            playerController.ResetServerMovementState();
+        }
+
         CharacterController characterController = GetComponentInChildren<CharacterController>();
         if (characterController != null) characterController.enabled = false;
 

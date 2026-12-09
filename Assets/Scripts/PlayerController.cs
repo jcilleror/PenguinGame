@@ -31,6 +31,13 @@ public class PlayerController : NetworkBehaviour
     private Animator animator;
 
     private Vector2 playerMoveAmount;
+    private bool jumpRequested;
+    private Vector2 serverMoveAmount;
+    private float serverCameraYaw;
+    private bool serverJumpRequested;
+    private float lastMovementInputTime;
+    private bool serverMovementEnabled = true;
+    private bool clientMovementEnabled = true;
     [SerializeField]
     private float jumpHeight = 5.0f;
     
@@ -96,8 +103,7 @@ public class PlayerController : NetworkBehaviour
     }
 
 
-    /// Reads the current movement input and updates movement, rotation, and jumping.
-    /// Blocks movement, jumping, attacking, and camera rotation while the betting UI is active.
+    /// Captures local input and applies the betting-phase input lock.
     private void Update()
     {
         if (IsOwner)
@@ -105,7 +111,7 @@ public class PlayerController : NetworkBehaviour
             bool bettingLocked = IsBettingLocked();
             UpdateBettingLockState(bettingLocked);
 
-            if (bettingLocked)
+            if (bettingLocked || !clientMovementEnabled)
             {
                 playerMoveAmount = Vector2.zero;
             }
@@ -130,9 +136,99 @@ public class PlayerController : NetworkBehaviour
                 }
             }
 
-            PlayerMoveAndRotate();
-            Jump();
+            if (!bettingLocked && clientMovementEnabled &&
+                playerJumpAction != null && playerJumpAction.WasPressedThisFrame() &&
+                (penguinSlapAttack == null || !penguinSlapAttack.IsStunned))
+            {
+                jumpRequested = true;
+                if (animator != null)
+                {
+                    animator.SetTrigger("Jump");
+                }
+            }
+
+            if (animator != null)
+            {
+                animator.SetFloat("Speed", playerMoveAmount.magnitude * playerWalkSpeed);
+                if (playerCharacterController != null)
+                {
+                    animator.SetBool("IsGrounded", playerCharacterController.isGrounded);
+                }
+            }
         }
+    }
+
+    private void FixedUpdate()
+    {
+        if (!IsSpawned) return;
+
+        if (IsOwner)
+        {
+            float cameraYaw = playerCamera != null ? playerCamera.eulerAngles.y : transform.eulerAngles.y;
+            SubmitMovementInputRpc(
+                playerMoveAmount.x,
+                playerMoveAmount.y,
+                cameraYaw,
+                jumpRequested && clientMovementEnabled && !IsBettingLocked());
+            jumpRequested = false;
+        }
+
+        if (IsServer)
+        {
+            SimulateServerMovement();
+        }
+    }
+
+    [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
+    public void SubmitMovementInputRpc(
+        float moveX,
+        float moveY,
+        float cameraYaw,
+        bool jumpPressed,
+        RpcParams rpcParams = default)
+    {
+        if (rpcParams.Receive.SenderClientId != OwnerClientId) return;
+        if (float.IsNaN(moveX) || float.IsInfinity(moveX) ||
+            float.IsNaN(moveY) || float.IsInfinity(moveY) ||
+            float.IsNaN(cameraYaw) || float.IsInfinity(cameraYaw))
+        {
+            return;
+        }
+
+        serverMoveAmount = Vector2.ClampMagnitude(new Vector2(moveX, moveY), 1f);
+        serverCameraYaw = Mathf.Repeat(cameraYaw, 360f);
+        serverJumpRequested |= jumpPressed;
+        lastMovementInputTime = Time.unscaledTime;
+    }
+
+    public void SetServerMovementEnabled(bool enabled)
+    {
+        if (IsServer)
+        {
+            serverMovementEnabled = enabled;
+        }
+    }
+
+    public void SetClientMovementEnabled(bool enabled)
+    {
+        if (IsOwner)
+        {
+            clientMovementEnabled = enabled;
+            if (!enabled)
+            {
+                playerMoveAmount = Vector2.zero;
+                jumpRequested = false;
+            }
+        }
+    }
+
+    public void ResetServerMovementState()
+    {
+        if (!IsServer) return;
+
+        serverMoveAmount = Vector2.zero;
+        serverJumpRequested = false;
+        verticalVelocity = 0f;
     }
 
 
@@ -249,24 +345,62 @@ public class PlayerController : NetworkBehaviour
     /// the character smoothly towards the direction of movement. It also applies
     /// the current vertical velocity so gravity and jumping use the same movement
     /// operation as horizontal motion.
-    private void PlayerMoveAndRotate()
+    private void SimulateServerMovement()
     {
-        // Convert 2D input into a horizontal 3D direction and normalize it so
-        // diagonal input does not make the player move faster.
-        Vector3 playerDirection = new Vector3(playerMoveAmount.x, 0f, playerMoveAmount.y).normalized;
-        Vector3 verticalMove = new Vector3(0f, verticalVelocity, 0f) * Time.deltaTime;
+        if (!serverMovementEnabled || IsBettingLocked() ||
+            playerCharacterController == null || !playerCharacterController.enabled)
+        {
+            serverMoveAmount = Vector2.zero;
+            serverJumpRequested = false;
+            return;
+        }
+
+        Vector3 playerDirection = new Vector3(serverMoveAmount.x, 0f, serverMoveAmount.y);
+        if (Time.unscaledTime - lastMovementInputTime > 0.25f)
+        {
+            serverMoveAmount = Vector2.zero;
+            serverJumpRequested = false;
+            playerDirection = Vector3.zero;
+        }
+
+        bool isGrounded = playerCharacterController.isGrounded;
+        if (isGrounded)
+        {
+            verticalVelocity = -1f;
+            if (serverJumpRequested)
+            {
+                verticalVelocity = jumpHeight;
+                if (animator != null)
+                {
+                    animator.SetTrigger("Jump");
+                }
+            }
+        }
+        else
+        {
+            verticalVelocity += gravity * Time.fixedDeltaTime;
+        }
+
+        serverJumpRequested = false;
+        Vector3 verticalMove = new Vector3(0f, verticalVelocity, 0f) * Time.fixedDeltaTime;
 
         if(playerDirection.magnitude >= 0.1f)
         {
             // Add the camera's yaw so "forward" input follows the camera view
             // instead of always using the world's forward direction.
-            float targetAngle = Mathf.Atan2(playerDirection.x, playerDirection.z) * Mathf.Rad2Deg + playerCamera.eulerAngles.y;
-            float smoothTargetAngle = Mathf.SmoothDampAngle(transform.eulerAngles.y, targetAngle, ref turnSmoothingVelocity, playerRotateDampening);
+            float targetAngle = Mathf.Atan2(playerDirection.x, playerDirection.z) * Mathf.Rad2Deg + serverCameraYaw;
+            float smoothTargetAngle = Mathf.SmoothDampAngle(
+                transform.eulerAngles.y,
+                targetAngle,
+                ref turnSmoothingVelocity,
+                playerRotateDampening,
+                Mathf.Infinity,
+                Time.fixedDeltaTime);
 
             transform.rotation = Quaternion.Euler(0f, smoothTargetAngle, 0f);
 
             Vector3 moveDirection = Quaternion.Euler(0f, targetAngle, 0f) * Vector3.forward;
-            playerCharacterController.Move(moveDirection.normalized * playerWalkSpeed * Time.deltaTime + verticalMove);
+            playerCharacterController.Move(moveDirection.normalized * playerWalkSpeed * Time.fixedDeltaTime + verticalMove);
         }
         else
         {
@@ -283,49 +417,9 @@ public class PlayerController : NetworkBehaviour
                 0f,
                 playerCharacterController.velocity.z);
             animator.SetFloat("Speed", horizontalVelocity.magnitude);
-        }
-    }
-
-
-    /// Updates the player's vertical velocity. When grounded, the velocity is
-    /// reset to a small downward value to keep the CharacterController grounded;
-    /// otherwise gravity is accumulated over time. A jump replaces that value
-    /// with the configured jump velocity.
-    private void Jump()
-    {
-        bool isGrounded = playerCharacterController.isGrounded;
-
-        // Keep the grounded animation parameter synchronized with the controller.
-        if (animator != null)
-        {
             animator.SetBool("IsGrounded", isGrounded);
         }
-
-        if(isGrounded)
-        {
-            // A slight downward force helps maintain contact with uneven ground.
-            verticalVelocity = -1f;
-
-            if(playerJumpAction != null
-                && playerJumpAction.WasPressedThisFrame()
-                && !IsBettingLocked()
-                && (penguinSlapAttack == null || !penguinSlapAttack.IsStunned))
-            {
-                // Trigger the jump animation only when a jump is accepted from the ground.
-                if (animator != null)
-                {
-                    animator.SetTrigger("Jump");
-                }
-
-                verticalVelocity = jumpHeight;
-            }
-        }
-        else
-        {
-            // Multiply gravity by deltaTime so falling behaves consistently
-            // regardless of the frame rate.
-            verticalVelocity += gravity * Time.deltaTime;
-        }
     }
+
 
 }

@@ -44,8 +44,8 @@ public class LobbyReturnToRoomHandler : MonoBehaviour
                         SceneSpawnManager.Instance.AssignSpawnToPlayer(player);
                     }
 
-                    player.ResetToSpawnClientRpc();
-                    player.SetMovementEnabledClientRpc(true);
+                    player.ResetToSpawn();
+                    player.SetMovementEnabled(true);
                 }
             }
         }

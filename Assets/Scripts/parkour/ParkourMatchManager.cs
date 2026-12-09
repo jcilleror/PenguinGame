@@ -298,7 +298,7 @@ public class ParkourMatchManager : NetworkBehaviour
         {
             if (player != null)
             {
-                player.SetMovementEnabledClientRpc(canMove);
+                player.SetMovementEnabled(canMove);
             }
         }
     }
@@ -308,10 +308,6 @@ public class ParkourMatchManager : NetworkBehaviour
         if (!IsServer) return;
 
         PlayerSpawnHandler[] players = FindObjectsByType<PlayerSpawnHandler>();
-        List<ulong> clientIds = new List<ulong>();
-        List<Vector3> positions = new List<Vector3>();
-        List<Quaternion> rotations = new List<Quaternion>();
-
         foreach (PlayerSpawnHandler player in players)
         {
             if (player == null || !player.IsSpawned) continue;
@@ -325,47 +321,12 @@ public class ParkourMatchManager : NetworkBehaviour
                 player.HasSpawnAssignment &&
                 SceneSpawnManager.Instance.TryGetSafeSpawnTransform(player.AssignedSpawnIndex, out Vector3 safePos, out Quaternion safeRot))
             {
-                clientIds.Add(player.OwnerClientId);
-                positions.Add(safePos);
-                rotations.Add(safeRot);
+                player.Teleport(safePos, safeRot);
             }
-
-            player.ResetToSpawnClientRpc();
-        }
-
-        if (clientIds.Count > 0)
-        {
-            TeleportPlayersDirectClientRpc(clientIds.ToArray(), positions.ToArray(), rotations.ToArray());
-        }
-    }
-
-    [ClientRpc]
-    private void TeleportPlayersDirectClientRpc(ulong[] clientIds, Vector3[] positions, Quaternion[] rotations)
-    {
-        if (NetworkManager.Singleton == null || NetworkManager.Singleton.LocalClient == null) return;
-
-        ulong localId = NetworkManager.Singleton.LocalClientId;
-        NetworkObject localPlayerObj = NetworkManager.Singleton.LocalClient.PlayerObject;
-        if (localPlayerObj == null) return;
-
-        for (int i = 0; i < clientIds.Length; i++)
-        {
-            if (clientIds[i] != localId) continue;
-
-            CharacterController cc = localPlayerObj.GetComponent<CharacterController>();
-            if (cc != null) cc.enabled = false;
-
-            Rigidbody rb = localPlayerObj.GetComponent<Rigidbody>();
-            if (rb != null)
+            else
             {
-                rb.linearVelocity = Vector3.zero;
-                rb.angularVelocity = Vector3.zero;
+                player.ResetToSpawn();
             }
-
-            localPlayerObj.transform.SetPositionAndRotation(positions[i], rotations[i]);
-
-            if (cc != null) cc.enabled = true;
-            break;
         }
     }
 }
