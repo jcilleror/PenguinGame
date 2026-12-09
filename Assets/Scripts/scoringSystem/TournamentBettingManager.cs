@@ -501,6 +501,8 @@ public class TournamentBettingManager : NetworkBehaviour
     [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
     public void SubmitBetAndReadyRpc(ulong targetId, int betAmount, RpcParams rpcParams = default)
     {
+        if (!IsBettingPhaseActive.Value) return;
+
         ulong senderId = rpcParams.Receive.SenderClientId;
 
         for (int i = 0; i < PlayersData.Count; i++)
@@ -508,6 +510,7 @@ public class TournamentBettingManager : NetworkBehaviour
             if (PlayersData[i].ClientId == senderId)
             {
                 PlayerFishData data = PlayersData[i];
+                if (data.IsReady) return;
 
                 if (CurrentBettingMode.Value == BettingMode.Team)
                 {
