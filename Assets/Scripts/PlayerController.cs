@@ -10,7 +10,9 @@ using Unity.Cinemachine;
 public class PlayerController : NetworkBehaviour
 {
     // Variables for input configuration and player movement.
+    /// <summary>The input action asset used to read movement, jump, and attack input.</summary>
     public InputActionAsset InputActions;
+    /// <summary>The character controller moved by authoritative server simulation.</summary>
     public CharacterController playerCharacterController;
 
     // Cloned input asset and action map for the local player instance.
@@ -57,8 +59,10 @@ public class PlayerController : NetworkBehaviour
     private bool wasBettingLocked = false;
 
 
+    /// <summary>
     /// Retrieves the input actions used by the controller before gameplay starts.
     /// Caching these actions avoids repeatedly looking them up during every frame.
+    /// </summary>
     private void Awake()
     {
         // Find the Animator on the character model if it was not assigned in the Inspector.
@@ -103,7 +107,7 @@ public class PlayerController : NetworkBehaviour
     }
 
 
-    /// Captures local input and applies the betting-phase input lock.
+    /// <summary>Captures local input and applies the betting-phase input lock.</summary>
     private void Update()
     {
         if (IsOwner)
@@ -158,6 +162,7 @@ public class PlayerController : NetworkBehaviour
         }
     }
 
+    /// <summary>Submits owner movement input and simulates authoritative movement on the server.</summary>
     private void FixedUpdate()
     {
         if (!IsSpawned) return;
@@ -179,6 +184,12 @@ public class PlayerController : NetworkBehaviour
         }
     }
 
+    /// <summary>Submits validated movement input from the owning client to the server.</summary>
+    /// <param name="moveX">The horizontal movement-axis value.</param>
+    /// <param name="moveY">The vertical movement-axis value.</param>
+    /// <param name="cameraYaw">The camera's yaw in degrees, used to orient movement.</param>
+    /// <param name="jumpPressed">Whether a jump was requested with this input update.</param>
+    /// <param name="rpcParams">Netcode metadata identifying the sending client.</param>
     [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
     public void SubmitMovementInputRpc(
         float moveX,
@@ -201,6 +212,8 @@ public class PlayerController : NetworkBehaviour
         lastMovementInputTime = Time.unscaledTime;
     }
 
+    /// <summary>Enables or disables authoritative movement simulation on the server.</summary>
+    /// <param name="enabled"><see langword="true"/> to allow movement; otherwise, <see langword="false"/>.</param>
     public void SetServerMovementEnabled(bool enabled)
     {
         if (IsServer)
@@ -209,6 +222,8 @@ public class PlayerController : NetworkBehaviour
         }
     }
 
+    /// <summary>Enables or disables movement input for the owning client.</summary>
+    /// <param name="enabled"><see langword="true"/> to allow movement input; otherwise, <see langword="false"/>.</param>
     public void SetClientMovementEnabled(bool enabled)
     {
         if (IsOwner)
@@ -222,6 +237,7 @@ public class PlayerController : NetworkBehaviour
         }
     }
 
+    /// <summary>Clears buffered movement and jump state and resets vertical velocity on the server.</summary>
     public void ResetServerMovementState()
     {
         if (!IsServer) return;
@@ -232,7 +248,8 @@ public class PlayerController : NetworkBehaviour
     }
 
 
-    /// Returns true while the tournament betting phase is active and waiting for all players.
+    /// <summary>Determines whether the tournament betting phase is active and waiting for all players.</summary>
+    /// <returns><see langword="true"/> if the betting phase is active; otherwise, <see langword="false"/>.</returns>
     private bool IsBettingLocked()
     {
         return TournamentBettingManager.Instance != null &&
@@ -240,7 +257,8 @@ public class PlayerController : NetworkBehaviour
     }
 
 
-    /// Toggles input maps, Cinemachine look input, and cursor state when entering or leaving the betting phase.
+    /// <summary>Toggles input maps, Cinemachine look input, and cursor state when the betting lock changes.</summary>
+    /// <param name="bettingLocked"><see langword="true"/> to lock player input during betting; otherwise, <see langword="false"/>.</param>
     private void UpdateBettingLockState(bool bettingLocked)
     {
         if (bettingLocked == wasBettingLocked) return;
@@ -270,8 +288,10 @@ public class PlayerController : NetworkBehaviour
     }
 
 
-    /// Disables the camera, audio listener and the Cinemachine camera for non-owner clients to prevent them from seeing through the player's perspective.
-    /// This is called when the player is spawned on the network.
+    /// <summary>
+    /// Configures owner-specific input, camera, audio-listener, and Cinemachine state when the player is spawned.
+    /// Non-owner clients have the player's perspective cameras disabled.
+    /// </summary>
     public override void OnNetworkSpawn()
     {
         bool isLocalPlayer = IsOwner;
@@ -321,7 +341,7 @@ public class PlayerController : NetworkBehaviour
     }
 
 
-    /// Disables and cleans up the player's runtime input asset when the networked object despawns.
+    /// <summary>Disables and releases the player's runtime input asset when the networked object despawns.</summary>
     public override void OnNetworkDespawn()
     {
         // Disable the runtime action map and destroy the cloned input asset.
@@ -341,10 +361,10 @@ public class PlayerController : NetworkBehaviour
     }
 
 
-    /// Moves the player relative to the camera's horizontal orientation and rotates
-    /// the character smoothly towards the direction of movement. It also applies
-    /// the current vertical velocity so gravity and jumping use the same movement
-    /// operation as horizontal motion.
+    /// <summary>
+    /// Moves the player relative to the camera's horizontal orientation, smoothly rotates toward movement,
+    /// and applies vertical velocity for gravity and jumping.
+    /// </summary>
     private void SimulateServerMovement()
     {
         if (!serverMovementEnabled || IsBettingLocked() ||

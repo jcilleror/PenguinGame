@@ -3,6 +3,7 @@ using UnityEngine;
 using UnityEngine.UI;
 using TMPro;
 
+/// <summary>Displays a selectable player or team candidate in the betting interface.</summary>
 public class BetCandidateRowUI : MonoBehaviour
 {
     [Header("Row UI References")]
@@ -32,8 +33,10 @@ public class BetCandidateRowUI : MonoBehaviour
     private ulong targetId;
     private Action<ulong> onRowClicked;
 
+    /// <summary>Gets the betting target identifier represented by this row.</summary>
     public ulong TargetId => targetId;
 
+    /// <summary>Resolves the row background image when needed and registers the selection callback.</summary>
     private void Awake()
     {
         if (rowBackgroundImage == null)
@@ -47,6 +50,12 @@ public class BetCandidateRowUI : MonoBehaviour
         }
     }
 
+    /// <summary>Configures the row to display an individual player and their fish balance.</summary>
+    /// <param name="clientId">The identifier used as this row's betting target.</param>
+    /// <param name="playerName">The display name shown for the player.</param>
+    /// <param name="fishCount">The player's current fish balance.</param>
+    /// <param name="avatarSprite">The player's avatar image, when available.</param>
+    /// <param name="callback">The action invoked with the target identifier when the row is clicked.</param>
     public void SetupIndividualRow(ulong clientId, string playerName, int fishCount, Sprite avatarSprite, Action<ulong> callback)
     {
         targetId = clientId;
@@ -76,6 +85,12 @@ public class BetCandidateRowUI : MonoBehaviour
         if (fishIconObject != null) fishIconObject.SetActive(true);
     }
 
+    /// <summary>Configures the row to display a team, its members, and its betting target.</summary>
+    /// <param name="teamId">The identifier used as this row's betting target.</param>
+    /// <param name="teamTitle">The title displayed for the team.</param>
+    /// <param name="memberNames">The text listing the team's members.</param>
+    /// <param name="teamSprite">The team's avatar image, when available.</param>
+    /// <param name="callback">The action invoked with the target identifier when the row is clicked.</param>
     public void SetupTeamRow(ulong teamId, string teamTitle, string memberNames, Sprite teamSprite, Action<ulong> callback)
     {
         targetId = teamId;
@@ -108,6 +123,8 @@ public class BetCandidateRowUI : MonoBehaviour
         if (fishIconObject != null) fishIconObject.SetActive(false);
     }
 
+    /// <summary>Applies selected or unselected visual styling to the row and its labels.</summary>
+    /// <param name="isSelected">Whether this row represents the currently selected target.</param>
     public void SetSelected(bool isSelected)
     {
         if (rowBackgroundImage != null)
@@ -145,6 +162,8 @@ public class BetCandidateRowUI : MonoBehaviour
         transform.localScale = isSelected ? new Vector3(1.03f, 1.03f, 1f) : Vector3.one;
     }
 
+    /// <summary>Sets the row's vertical size when its transform is a rectangle.</summary>
+    /// <param name="height">The desired row height in UI layout units.</param>
     private void SetRowHeight(float height)
     {
         if (transform is RectTransform rect)
@@ -153,6 +172,9 @@ public class BetCandidateRowUI : MonoBehaviour
         }
     }
 
+    /// <summary>Changes a rectangle's vertical anchored position while preserving its horizontal position.</summary>
+    /// <param name="rect">The rectangle to reposition, if present.</param>
+    /// <param name="posY">The desired vertical anchored position.</param>
     private void SetRectPosY(RectTransform rect, float posY)
     {
         if (rect == null) return;

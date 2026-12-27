@@ -1,11 +1,17 @@
 using UnityEngine;
 
+/// <summary>
+/// Applies a horizontal impulse to a puck when a character controller collides with it.
+/// </summary>
 public class PuckPusher : MonoBehaviour
 {
+    /// <summary>Gets or sets the impulse strength applied to a contacted puck.</summary>
     [Header("Shot / Push Settings")]
     [Tooltip("Impulse force applied to the puck when the penguin hits it")]
     public float hitForce = 8f;
 
+    /// <summary>Applies an impulse to a puck when the character controller hits it.</summary>
+    /// <param name="hit">Collision information supplied by the character controller.</param>
     private void OnControllerColliderHit(ControllerColliderHit hit)
     {
         // Check if the collided object has a Rigidbody and the "Puck" tag

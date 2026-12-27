@@ -6,6 +6,7 @@ using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.Controls;
 using TMPro;
 
+/// <summary>Displays the initial cover screen and dismisses it after eligible keyboard, mouse, or gamepad input.</summary>
 public class TitleCoverScreen : MonoBehaviour
 {
     [Header("Cover UI References")]
@@ -27,6 +28,7 @@ public class TitleCoverScreen : MonoBehaviour
     private float spawnTime;
     private bool isDismissing = false;
 
+    /// <summary>Resolves the cover root and ensures it has a canvas group for fade and input handling.</summary>
     private void Awake()
     {
         if (coverPanelRoot == null)
@@ -44,6 +46,7 @@ public class TitleCoverScreen : MonoBehaviour
         }
     }
 
+    /// <summary>Initializes the cover display, starts scene music, and records the time input may be accepted.</summary>
     private void Start()
     {
         if (hasDismissedCoverThisSession)
@@ -71,6 +74,7 @@ public class TitleCoverScreen : MonoBehaviour
     /// <summary>
     /// Stretches the cover artwork to fill 100% of the screen and renders it above all Lobby panels.
     /// </summary>
+    /// <summary>Configures the cover canvas to fill the screen and render above other lobby panels.</summary>
     private void ForceFullscreenAndFront()
     {
         coverPanelRoot.transform.SetAsLastSibling();
@@ -131,6 +135,8 @@ public class TitleCoverScreen : MonoBehaviour
         }
     }
 
+    /// <summary>Sets a rect transform to stretch across its parent without offsets or scale.</summary>
+    /// <param name="rect">The rect transform to stretch.</param>
     private void StretchRectTransform(RectTransform rect)
     {
         if (rect == null) return;
@@ -141,6 +147,7 @@ public class TitleCoverScreen : MonoBehaviour
         rect.localScale = Vector3.one;
     }
 
+    /// <summary>Animates the prompt and begins dismissing the cover after eligible input.</summary>
     private void Update()
     {
         if (hasDismissedCoverThisSession || isDismissing || !coverPanelRoot.activeSelf)
@@ -161,6 +168,7 @@ public class TitleCoverScreen : MonoBehaviour
         }
     }
 
+    /// <summary>Applies a pulsing alpha animation to the press-any-key prompt, if assigned.</summary>
     private void AnimatePromptText()
     {
         if (pressAnyKeyText == null) return;
@@ -171,6 +179,8 @@ public class TitleCoverScreen : MonoBehaviour
         pressAnyKeyText.color = c;
     }
 
+    /// <summary>Checks whether a keyboard key, mouse button, or non-synthetic gamepad button was pressed this frame.</summary>
+    /// <returns><see langword="true"/> if a supported button was pressed; otherwise, <see langword="false"/>.</returns>
     private bool WasAnyButtonPressedThisFrame()
     {
         if (Keyboard.current != null && Keyboard.current.anyKey.wasPressedThisFrame)
@@ -200,6 +210,8 @@ public class TitleCoverScreen : MonoBehaviour
         return false;
     }
 
+    /// <summary>Fades out the cover panel, then disables it for the remainder of the session.</summary>
+    /// <returns>An enumerator that yields during the configured fade-out transition.</returns>
     private IEnumerator DismissCoverRoutine()
     {
         isDismissing = true;
