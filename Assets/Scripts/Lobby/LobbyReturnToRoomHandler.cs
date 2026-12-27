@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using Unity.Netcode;
 using UnityEngine;
 
+/// <summary>Restores lobby panels and the local player's controls when returning to a room.</summary>
 public class LobbyReturnToRoomHandler : MonoBehaviour
 {
     [Header("Panels to Hide on Return")]
@@ -14,6 +15,10 @@ public class LobbyReturnToRoomHandler : MonoBehaviour
     [Header("Host-Only Controls Inside Room (Optional)")]
     [SerializeField] private GameObject startMatchButtonObject;
 
+    /// <summary>
+    /// Restores the lobby view and local player controls when returning from a tournament.
+    /// </summary>
+    /// <returns>A coroutine that waits for room initialization before completing restoration.</returns>
     private IEnumerator Start()
     {
         bool hasActiveSession = NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening;
@@ -57,6 +62,9 @@ public class LobbyReturnToRoomHandler : MonoBehaviour
         TournamentBettingManager.ConsumeReturnToLobbyFlag();
     }
 
+    /// <summary>
+    /// Hides non-room panels, displays the active room panel, and applies host-only control visibility.
+    /// </summary>
     private void RestoreJoinedRoomView()
     {
         for (int i = 0; i < panelsToHide.Count; i++)
@@ -78,6 +86,9 @@ public class LobbyReturnToRoomHandler : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Re-enables the local player's camera, audio listener, movement components, and cursor lock.
+    /// </summary>
     private void RestoreLocalPlayerCameraAndMovement()
     {
         if (NetworkManager.Singleton == null || NetworkManager.Singleton.LocalClient == null)

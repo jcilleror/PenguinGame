@@ -4,6 +4,7 @@ using UnityEngine;
 using UnityEngine.UI;
 using TMPro;
 
+/// <summary>Displays the betting interface and submits a local player's wager for the active round.</summary>
 public class BettingScreenUI : MonoBehaviour
 {
     [Header("Main Panel")]
@@ -42,6 +43,7 @@ public class BettingScreenUI : MonoBehaviour
     private int currentBetAmount;
     private bool hasSubmittedBet;
 
+    /// <summary>Configures UI listeners, subscribes to tournament updates, and initializes panel visibility.</summary>
     private void Start()
     {
         if (betAmountSlider != null)
@@ -70,6 +72,7 @@ public class BettingScreenUI : MonoBehaviour
         }
     }
 
+    /// <summary>Removes tournament event listeners when the betting screen is destroyed.</summary>
     private void OnDestroy()
     {
         if (TournamentBettingManager.Instance != null)
@@ -81,6 +84,9 @@ public class BettingScreenUI : MonoBehaviour
         }
     }
 
+    /// <summary>Refreshes the visible betting screen after the active catalog entry changes.</summary>
+    /// <param name="previous">The previously active catalog index.</param>
+    /// <param name="current">The newly active catalog index.</param>
     private void OnCatalogIndexChanged(int previous, int current)
     {
         if (bettingPanelRoot != null && bettingPanelRoot.activeSelf)
@@ -89,6 +95,9 @@ public class BettingScreenUI : MonoBehaviour
         }
     }
 
+    /// <summary>Rebuilds and refreshes the candidate list when the betting mode changes while visible.</summary>
+    /// <param name="previous">The previously active betting mode.</param>
+    /// <param name="current">The newly active betting mode.</param>
     private void OnBettingModeChanged(BettingMode previous, BettingMode current)
     {
         if (bettingPanelRoot != null && bettingPanelRoot.activeSelf)
@@ -98,6 +107,9 @@ public class BettingScreenUI : MonoBehaviour
         }
     }
 
+    /// <summary>Shows or hides the betting panel and initializes its controls when betting becomes active.</summary>
+    /// <param name="previous">Whether the betting phase was active before the change.</param>
+    /// <param name="isActive">Whether the betting phase is now active.</param>
     private void OnBettingPhaseChanged(bool previous, bool isActive)
     {
         if (bettingPanelRoot != null)
@@ -125,6 +137,7 @@ public class BettingScreenUI : MonoBehaviour
     /// Returns true only when the local player is an odd-player-out Spectator in a Team minigame.
     /// Active participants must always bet on themselves (Individual) or their own team (Team).
     /// </summary>
+    /// <returns><see langword="true"/> when the local player may choose a betting target.</returns>
     private bool CanLocalPlayerChooseTarget()
     {
         var mgr = TournamentBettingManager.Instance;
@@ -143,6 +156,7 @@ public class BettingScreenUI : MonoBehaviour
     /// Locks selectedTargetId to the local player (Individual) or their assigned team (Team),
     /// unless they are a Spectator in a Team match.
     /// </summary>
+    /// <param name="resetSpectatorDefault">Whether a spectator's selection should be reset to Team A.</param>
     private void EnforceMandatoryTargetSelection(bool resetSpectatorDefault = false)
     {
         var mgr = TournamentBettingManager.Instance;
@@ -174,6 +188,7 @@ public class BettingScreenUI : MonoBehaviour
         }
     }
 
+    /// <summary>Recreates the candidate rows for the current player or team betting mode.</summary>
     private void RebuildCandidatesList()
     {
         foreach (var row in spawnedRows)
@@ -224,6 +239,9 @@ public class BettingScreenUI : MonoBehaviour
         UpdateSelectionVisuals();
     }
 
+    /// <summary>Builds a comma-separated list of names assigned to the requested team.</summary>
+    /// <param name="teamId">The team identifier whose player names should be collected.</param>
+    /// <returns>The team's player names, or a fallback label when the team has no members.</returns>
     private string BuildTeamMemberNames(byte teamId)
     {
         var mgr = TournamentBettingManager.Instance;
@@ -240,6 +258,8 @@ public class BettingScreenUI : MonoBehaviour
         return names.Count > 0 ? string.Join(", ", names) : "Without players";
     }
 
+    /// <summary>Selects a candidate as the betting target when target selection is allowed.</summary>
+    /// <param name="targetId">The player or team identifier selected by the user.</param>
     private void OnCandidateSelected(ulong targetId)
     {
         if (hasSubmittedBet || !CanLocalPlayerChooseTarget()) return;
@@ -249,6 +269,7 @@ public class BettingScreenUI : MonoBehaviour
         UpdateBetSummaryLabel();
     }
 
+    /// <summary>Updates each candidate row to reflect the currently selected target.</summary>
     private void UpdateSelectionVisuals()
     {
         foreach (var row in spawnedRows)
@@ -260,12 +281,14 @@ public class BettingScreenUI : MonoBehaviour
         }
     }
 
+    /// <summary>Displays the currently selected wager amount.</summary>
     private void UpdateBetSummaryLabel()
     {
         if (currentBetValueText == null) return;
         currentBetValueText.text = $"{currentBetAmount} fish";
     }
 
+    /// <summary>Configures the wager slider and labels using the local player's available fish balance.</summary>
     private void SetupSliderRange()
     {
         var mgr = TournamentBettingManager.Instance;
@@ -287,6 +310,8 @@ public class BettingScreenUI : MonoBehaviour
         UpdateBetSummaryLabel();
     }
 
+    /// <summary>Converts a slider value to a valid wager using the configured step size and slider limits.</summary>
+    /// <param name="rawValue">The unrounded value reported by the wager slider.</param>
     private void OnSliderValueChanged(float rawValue)
     {
         int minVal = Mathf.RoundToInt(betAmountSlider.minValue);
@@ -305,6 +330,7 @@ public class BettingScreenUI : MonoBehaviour
         UpdateBetSummaryLabel();
     }
 
+    /// <summary>Locks the betting controls and submits the selected target and wager to the manager.</summary>
     private void OnConfirmButtonClicked()
     {
         if (hasSubmittedBet || TournamentBettingManager.Instance == null) return;
@@ -326,6 +352,7 @@ public class BettingScreenUI : MonoBehaviour
         TournamentBettingManager.Instance.SubmitBetAndReadyRpc(selectedTargetId, currentBetAmount);
     }
 
+    /// <summary>Refreshes candidate rows, balance, round result, minigame details, and ready-player count.</summary>
     private void RefreshAll()
     {
         var mgr = TournamentBettingManager.Instance;

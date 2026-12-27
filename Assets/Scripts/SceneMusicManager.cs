@@ -4,17 +4,23 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
+/// <summary>Associates a scene name with its looping music clip and playback volume.</summary>
 [Serializable]
 public class SceneMusicTrack
 {
+    /// <summary>The scene name associated with this music track.</summary>
     public string sceneName;
+    /// <summary>The audio clip to play while the associated scene is active.</summary>
     public AudioClip musicClip;
+    /// <summary>The playback volume for the configured clip, from zero to one.</summary>
     [Range(0f, 1f)]
     public float volume = 0.3f;
 }
 
+/// <summary>Maintains scene-specific background music and a single active audio listener.</summary>
 public class SceneMusicManager : MonoBehaviour
 {
+    /// <summary>Gets the persistent scene music manager, if one exists.</summary>
     public static SceneMusicManager Instance { get; private set; }
 
     [Header("Scene Music Tracks")]
@@ -29,6 +35,7 @@ public class SceneMusicManager : MonoBehaviour
     private Coroutine fadeCoroutine;
     private bool hasStartedInitialMusic = false;
 
+    /// <summary>Initializes the persistent music source and listener and selects music for the active scene.</summary>
     private void Awake()
     {
         if (Instance != null && Instance != this)
@@ -61,6 +68,7 @@ public class SceneMusicManager : MonoBehaviour
         ApplyMusicForScene(SceneManager.GetActiveScene().name);
     }
 
+    /// <summary>Configures the music audio source for non-spatial looping playback.</summary>
     private void ConfigureLoopingAudioSource()
     {
         if (musicSource == null) return;
@@ -71,22 +79,26 @@ public class SceneMusicManager : MonoBehaviour
         musicSource.ignoreListenerPause = true;
     }
 
+    /// <summary>Subscribes to scene-loaded notifications while this manager is enabled.</summary>
     private void OnEnable()
     {
         SceneManager.sceneLoaded += OnSceneLoaded;
     }
 
+    /// <summary>Unsubscribes from scene-loaded notifications while this manager is disabled.</summary>
     private void OnDisable()
     {
         SceneManager.sceneLoaded -= OnSceneLoaded;
     }
 
+    /// <summary>Reconciles the active listener and music track after startup.</summary>
     private void Start()
     {
         EnsureSingleActiveAudioListener();
         ApplyMusicForScene(SceneManager.GetActiveScene().name);
     }
 
+    /// <summary>Keeps the fallback listener and current music playback active.</summary>
     private void Update()
     {
         EnsureSingleActiveAudioListener();
@@ -99,6 +111,9 @@ public class SceneMusicManager : MonoBehaviour
         }
     }
 
+    /// <summary>Updates the active listener and music track after a scene finishes loading.</summary>
+    /// <param name="scene">The scene that finished loading.</param>
+    /// <param name="mode">The mode used to load the scene.</param>
     private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
     {
         EnsureSingleActiveAudioListener();
@@ -134,6 +149,8 @@ public class SceneMusicManager : MonoBehaviour
         }
     }
 
+    /// <summary>Applies the configured music track for a scene, fading between tracks when necessary.</summary>
+    /// <param name="sceneName">The name of the scene whose music should be selected.</param>
     public void ApplyMusicForScene(string sceneName)
     {
         SceneMusicTrack matchedTrack = FindTrackForScene(sceneName);
@@ -171,6 +188,9 @@ public class SceneMusicManager : MonoBehaviour
         fadeCoroutine = StartCoroutine(SwitchTrackRoutine(matchedTrack.musicClip, matchedTrack.volume));
     }
 
+    /// <summary>Finds the configured music track whose scene name matches the supplied name.</summary>
+    /// <param name="sceneName">The scene name to match, ignoring surrounding whitespace and letter casing.</param>
+    /// <returns>The matching track, the initial fallback track, or <see langword="null"/> if none is available.</returns>
     private SceneMusicTrack FindTrackForScene(string sceneName)
     {
         string cleanName = sceneName != null ? sceneName.Trim() : string.Empty;
@@ -193,6 +213,10 @@ public class SceneMusicManager : MonoBehaviour
         return null;
     }
 
+    /// <summary>Fades out the current track, starts the requested clip, and fades it to its target volume.</summary>
+    /// <param name="nextClip">The audio clip to play after the current track fades out.</param>
+    /// <param name="targetVolume">The volume to reach when the fade-in completes.</param>
+    /// <returns>An enumerator that yields while the track fades out and back in.</returns>
     private IEnumerator SwitchTrackRoutine(AudioClip nextClip, float targetVolume)
     {
         if (musicSource.isPlaying && fadeDuration > 0f)

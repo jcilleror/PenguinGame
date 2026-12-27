@@ -2,14 +2,19 @@ using System.Collections.Generic;
 using Unity.Netcode;
 using UnityEngine;
 
+/// <summary>Allocates scene spawn points to players and balances teams across configured spawn groups.</summary>
 public class SceneSpawnManager : MonoBehaviour
 {
+    /// <summary>Defines whether spawn points are assigned in order or selected randomly.</summary>
     public enum AllocationMode
     {
+        /// <summary>Assigns the first available spawn point.</summary>
         Sequential,
+        /// <summary>Selects an available spawn point at random.</summary>
         Random
     }
 
+    /// <summary>Gets the active scene spawn manager, if one is present.</summary>
     public static SceneSpawnManager Instance { get; private set; }
 
     [SerializeField]
@@ -23,11 +28,13 @@ public class SceneSpawnManager : MonoBehaviour
     [SerializeField]
     private float verticalSafetyOffset = 0.25f;
 
+    /// <summary>Gets whether this manager has completed its initial setup.</summary>
     public bool IsReady { get; private set; }
 
     private NetworkManager subscribedNetworkManager;
     private bool teamsLocked = false;
 
+    /// <summary>Checks for duplicate managers and subscribes to network scene-load events.</summary>
     private void Awake()
     {
         if (Instance != null && Instance != this)
@@ -41,6 +48,7 @@ public class SceneSpawnManager : MonoBehaviour
         SubscribeToNetworkSceneEvents();
     }
 
+    /// <summary>Unsubscribes from network scene events and clears the singleton when this manager is destroyed.</summary>
     private void OnDestroy()
     {
         if (subscribedNetworkManager != null && subscribedNetworkManager.SceneManager != null)
@@ -54,6 +62,7 @@ public class SceneSpawnManager : MonoBehaviour
         }
     }
 
+    /// <summary>Assigns initial spawns to existing server-side players and marks the manager ready.</summary>
     private void Start()
     {
         NetworkManager networkManager = NetworkManager.Singleton;
@@ -100,6 +109,7 @@ public class SceneSpawnManager : MonoBehaviour
         IsReady = true;
     }
 
+    /// <summary>Subscribes to network scene-load completion events when a listening manager is available.</summary>
     private void SubscribeToNetworkSceneEvents()
     {
         NetworkManager networkManager = NetworkManager.Singleton;
@@ -112,6 +122,11 @@ public class SceneSpawnManager : MonoBehaviour
         subscribedNetworkManager.SceneManager.OnLoadEventCompleted += OnNetworkLoadEventCompleted;
     }
 
+    /// <summary>Restores missing player objects and assigns spawns after a network scene load completes.</summary>
+    /// <param name="sceneName">The name of the scene that completed loading.</param>
+    /// <param name="loadSceneMode">The mode used to load the scene.</param>
+    /// <param name="clientsCompleted">Client identifiers that completed loading.</param>
+    /// <param name="clientsTimedOut">Client identifiers that timed out while loading.</param>
     private void OnNetworkLoadEventCompleted(
         string sceneName,
         UnityEngine.SceneManagement.LoadSceneMode loadSceneMode,
@@ -133,6 +148,7 @@ public class SceneSpawnManager : MonoBehaviour
         }
     }
 
+    /// <summary>Ensures each connected client has a spawned player object on the server.</summary>
     private void EnsureConnectedClientsHavePlayerObjects()
     {
         NetworkManager networkManager = NetworkManager.Singleton;
@@ -181,6 +197,9 @@ public class SceneSpawnManager : MonoBehaviour
         }
     }
 
+    /// <summary>Assigns an available spawn point to a spawned player on the server.</summary>
+    /// <param name="player">The player whose spawn assignment is to be set.</param>
+    /// <param name="force"><see langword="true"/> to replace an existing assignment; otherwise, preserve it.</param>
     public void AssignSpawnToPlayer(PlayerSpawnHandler player, bool force = false)
     {
         if (player == null || !player.IsSpawned || NetworkManager.Singleton == null || !NetworkManager.Singleton.IsServer) return;
@@ -201,6 +220,10 @@ public class SceneSpawnManager : MonoBehaviour
         player.SetSpawnAssignment(selectedIndex, group);
     }
 
+    /// <summary>Randomly divides active players into balanced teams and assigns team or spectator spawns.</summary>
+    /// <param name="maxPlayersPerTeam">The maximum number of players to place on either team.</param>
+    /// <param name="teamAClientIds">Receives the client identifiers assigned to team A.</param>
+    /// <param name="teamBClientIds">Receives the client identifiers assigned to team B.</param>
     public void AssignBalancedTeams(int maxPlayersPerTeam, out List<ulong> teamAClientIds, out List<ulong> teamBClientIds)
     {
         teamAClientIds = new List<ulong>();
@@ -300,11 +323,15 @@ public class SceneSpawnManager : MonoBehaviour
         teamsLocked = true;
     }
 
+    /// <summary>Allows subsequent spawn assignments to use configured spawn groups again.</summary>
     public void ResetTeamLock()
     {
         teamsLocked = false;
     }
 
+    /// <summary>Gets the configured spawn point at the specified index.</summary>
+    /// <param name="spawnIndex">The index of the spawn point to retrieve.</param>
+    /// <returns>The spawn transform at the index, or <see langword="null"/> if the index is invalid or unassigned.</returns>
     public Transform GetSpawnPoint(int spawnIndex)
     {
         if (spawnPoints == null || spawnIndex < 0 || spawnIndex >= spawnPoints.Length)
@@ -315,6 +342,11 @@ public class SceneSpawnManager : MonoBehaviour
         return spawnPoints[spawnIndex];
     }
 
+    /// <summary>Gets a spawn point's safe position and rotation.</summary>
+    /// <param name="spawnIndex">The index of the spawn point to retrieve.</param>
+    /// <param name="position">Receives the safe spawn position or a fallback position when no point exists.</param>
+    /// <param name="rotation">Receives the spawn rotation or the identity rotation when no point exists.</param>
+    /// <returns><see langword="true"/> if the indexed spawn point exists; otherwise, <see langword="false"/>.</returns>
     public bool TryGetSafeSpawnTransform(int spawnIndex, out Vector3 position, out Quaternion rotation)
     {
         Transform spawnPoint = GetSpawnPoint(spawnIndex);
@@ -330,6 +362,9 @@ public class SceneSpawnManager : MonoBehaviour
         return true;
     }
 
+    /// <summary>Gets the configured rotation for a spawn point, including its per-point rotation offset.</summary>
+    /// <param name="spawnIndex">The index of the spawn point whose rotation is requested.</param>
+    /// <returns>The spawn rotation, or the identity rotation if the spawn point is unavailable.</returns>
     public Quaternion GetSpawnRotation(int spawnIndex)
     {
         Transform spawnPoint = GetSpawnPoint(spawnIndex);
@@ -342,6 +377,8 @@ public class SceneSpawnManager : MonoBehaviour
         return spawnPoint.rotation * Quaternion.Euler(offset);
     }
 
+    /// <summary>Collects the indices of all configured, non-null spawn points.</summary>
+    /// <returns>A list containing the valid spawn-point indices.</returns>
     private List<int> GetAllValidSpawnIndices()
     {
         List<int> indices = new List<int>();
@@ -357,6 +394,9 @@ public class SceneSpawnManager : MonoBehaviour
         return indices;
     }
 
+    /// <summary>Collects and shuffles valid spawn indices belonging to the requested group.</summary>
+    /// <param name="targetGroup">The spawn-group identifier to match.</param>
+    /// <returns>A shuffled list of matching spawn-point indices.</returns>
     private List<int> GetShuffledSpawnIndicesForGroup(int targetGroup)
     {
         List<int> result = new List<int>();
@@ -374,6 +414,10 @@ public class SceneSpawnManager : MonoBehaviour
         return result;
     }
 
+    /// <summary>Collects and shuffles valid spawn indices that do not belong to either team group.</summary>
+    /// <param name="teamAGroup">The group assigned to team A.</param>
+    /// <param name="teamBGroup">The group assigned to team B.</param>
+    /// <returns>A shuffled list of spectator spawn-point indices.</returns>
     private List<int> GetShuffledSpectatorSpawnIndices(int teamAGroup, int teamBGroup)
     {
         List<int> result = new List<int>();
@@ -395,6 +439,8 @@ public class SceneSpawnManager : MonoBehaviour
         return result;
     }
 
+    /// <summary>Randomly reorders the elements of an integer list in place.</summary>
+    /// <param name="list">The list to shuffle.</param>
     private void ShuffleIntList(List<int> list)
     {
         for (int i = list.Count - 1; i > 0; i--)
@@ -406,6 +452,9 @@ public class SceneSpawnManager : MonoBehaviour
         }
     }
 
+    /// <summary>Finds unoccupied spawn indices for a player, reusing configured points if all are occupied.</summary>
+    /// <param name="player">The player for whom available indices are being found.</param>
+    /// <returns>A list of available spawn indices, or all valid indices if none are free.</returns>
     private List<int> GetAvailableSpawnIndices(PlayerSpawnHandler player)
     {
         List<int> allIndices = GetAllValidSpawnIndices();
@@ -443,6 +492,9 @@ public class SceneSpawnManager : MonoBehaviour
         return allIndices;
     }
 
+    /// <summary>Gets the group identifier configured for a spawn index.</summary>
+    /// <param name="spawnIndex">The index of the spawn point.</param>
+    /// <returns>The configured group identifier, or zero if no group is defined for the index.</returns>
     public int GetSpawnGroup(int spawnIndex)
     {
         return spawnGroups != null && spawnIndex >= 0 && spawnIndex < spawnGroups.Length
@@ -450,6 +502,9 @@ public class SceneSpawnManager : MonoBehaviour
             : 0;
     }
 
+    /// <summary>Determines the first two configured non-negative spawn groups for teams A and B.</summary>
+    /// <param name="teamAGroup">Receives the first group identifier, or zero when none is configured.</param>
+    /// <param name="teamBGroup">Receives the second group identifier, or one when fewer than two exist.</param>
     public void GetTeamSpawnGroups(out int teamAGroup, out int teamBGroup)
     {
         teamAGroup = 0;
