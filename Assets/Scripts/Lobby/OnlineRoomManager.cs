@@ -7,6 +7,7 @@ using Unity.Services.Multiplayer;
 using UnityEngine;
 using UnityEngine.UI;
 
+/// <summary>Creates, joins, manages, and leaves online multiplayer rooms.</summary>
 public class OnlineRoomManager : MonoBehaviour
 {
     [Header("Room Settings")]
@@ -25,6 +26,9 @@ public class OnlineRoomManager : MonoBehaviour
     private bool isInitialized;
     private bool isBusy;
 
+    /// <summary>
+    /// Registers the room creation and joining button handlers when this component awakens.
+    /// </summary>
     private void Awake()
     {
         if (createRoomButton != null)
@@ -38,6 +42,9 @@ public class OnlineRoomManager : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Initializes online services on startup and subscribes to an existing session, if present.
+    /// </summary>
     private async void Start()
     {
         await InitializeServicesAsync();
@@ -47,6 +54,9 @@ public class OnlineRoomManager : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Removes button listeners and session event subscriptions when this component is destroyed.
+    /// </summary>
     private void OnDestroy()
     {
         if (createRoomButton != null)
@@ -65,6 +75,7 @@ public class OnlineRoomManager : MonoBehaviour
     /// <summary>
     /// Initializes Unity Gaming Services and signs in anonymously so the player can create or join sessions.
     /// </summary>
+    /// <returns>A task that completes after service initialization and anonymous sign-in have finished.</returns>
     public async Task InitializeServicesAsync()
     {
         if (isInitialized)
@@ -96,11 +107,17 @@ public class OnlineRoomManager : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Creates a room in response to the configured UI button being clicked.
+    /// </summary>
     public async void OnCreateRoomClicked()
     {
         await CreateRoomAsync();
     }
 
+    /// <summary>
+    /// Reads the configured join-code input and joins the corresponding room.
+    /// </summary>
     public async void OnJoinRoomClicked()
     {
         string code = joinCodeInputField != null ? joinCodeInputField.text.Trim() : string.Empty;
@@ -110,6 +127,7 @@ public class OnlineRoomManager : MonoBehaviour
     /// <summary>
     /// Creates a new multiplayer session with Relay networking enabled and displays the join code.
     /// </summary>
+    /// <returns>A task that completes after room creation has succeeded or failed.</returns>
     public async Task CreateRoomAsync()
     {
         if (isBusy)
@@ -165,6 +183,8 @@ public class OnlineRoomManager : MonoBehaviour
     /// <summary>
     /// Joins an existing multiplayer session using its room/join code.
     /// </summary>
+    /// <param name="joinCode">The room code used to locate the multiplayer session.</param>
+    /// <returns>A task that completes after the join attempt has succeeded or failed.</returns>
     public async Task JoinRoomByCodeAsync(string joinCode)
     {
         if (isBusy)
@@ -220,6 +240,7 @@ public class OnlineRoomManager : MonoBehaviour
     /// <summary>
     /// Leaves the active session cleanly if one exists.
     /// </summary>
+    /// <returns>A task that completes after the active session has been left, if present.</returns>
     public async Task LeaveCurrentSessionAsync()
     {
         if (currentSession == null)
@@ -242,6 +263,10 @@ public class OnlineRoomManager : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Attaches this manager's handlers to the specified session events.
+    /// </summary>
+    /// <param name="session">The session whose player and removal events should be observed.</param>
     private void SubscribeToSessionEvents(ISession session)
     {
         if (session == null || subscribedSession == session)
@@ -260,6 +285,10 @@ public class OnlineRoomManager : MonoBehaviour
         subscribedSession = session;
     }
 
+    /// <summary>
+    /// Detaches this manager's handlers from the specified session events.
+    /// </summary>
+    /// <param name="session">The session from which event handlers should be removed.</param>
     private void UnsubscribeFromSessionEvents(ISession session)
     {
         if (session == null)
@@ -277,6 +306,10 @@ public class OnlineRoomManager : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Updates the room status when a player joins the current session.
+    /// </summary>
+    /// <param name="playerId">The identifier of the player who joined.</param>
     private void HandlePlayerJoined(string playerId)
     {
         if (currentSession != null)
@@ -285,6 +318,10 @@ public class OnlineRoomManager : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Updates the room status when a player leaves the current session.
+    /// </summary>
+    /// <param name="playerId">The identifier of the player who left.</param>
     private void HandlePlayerLeft(string playerId)
     {
         if (currentSession != null)
@@ -293,12 +330,19 @@ public class OnlineRoomManager : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Clears the current session reference and displays a disconnection status.
+    /// </summary>
     private void HandleRemovedFromSession()
     {
         currentSession = null;
         SetStatus("Disconnected from room.");
     }
 
+    /// <summary>
+    /// Enables or disables the room creation, joining, and join-code controls.
+    /// </summary>
+    /// <param name="interactable">Whether the controls should accept user input.</param>
     private void SetInteractable(bool interactable)
     {
         if (createRoomButton != null)
@@ -317,6 +361,10 @@ public class OnlineRoomManager : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Displays a status message in the optional status text field.
+    /// </summary>
+    /// <param name="message">The status message to display.</param>
     private void SetStatus(string message)
     {
         if (statusText != null)
@@ -325,6 +373,13 @@ public class OnlineRoomManager : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Creates a multiplayer room using the supplied name, player limit, and privacy setting.
+    /// </summary>
+    /// <param name="roomName">The desired room name, or an empty value to use the configured default.</param>
+    /// <param name="roomMaxPlayers">The requested maximum number of players, clamped to the supported range.</param>
+    /// <param name="isPrivate">Whether the created room should be private.</param>
+    /// <returns>A task that completes after room creation has succeeded or failed.</returns>
     public async Task CreateRoomAsync(string roomName, int roomMaxPlayers, bool isPrivate)
     {
         if (isBusy)

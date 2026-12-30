@@ -5,34 +5,57 @@ using Unity.Netcode;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
+/// <summary>
+/// Specifies whether players place tournament bets on individual participants or on teams.
+/// </summary>
 public enum BettingMode : byte
 {
+    /// <summary>Each player bets on an individual tournament participant.</summary>
     Individual = 0,
+    /// <summary>Players bet on one of the competing teams.</summary>
     Team = 1
 }
 
+/// <summary>Defines the scene and betting presentation settings for one tournament minigame.</summary>
 [Serializable]
 public class MinigameCatalogEntry
 {
+    /// <summary>Gets or sets the scene name used for this minigame.</summary>
     public string sceneName;
+    /// <summary>Gets or sets whether players bet individually or as teams in this minigame.</summary>
     public BettingMode bettingMode = BettingMode.Individual;
+    /// <summary>Gets or sets whether team assignment must complete before betting opens.</summary>
     public bool waitForTeamAssignment = false;
+    /// <summary>Gets or sets the preview image displayed for this minigame.</summary>
     public Sprite previewImage;
+    /// <summary>Gets or sets the description displayed for this minigame.</summary>
     [TextArea(2, 4)]
     public string description;
 }
 
+/// <summary>Stores a player's replicated tournament betting state.</summary>
 public struct PlayerFishData : INetworkSerializable, IEquatable<PlayerFishData>
 {
+    /// <summary>Gets or sets the network client identifier for this player.</summary>
     public ulong ClientId;
+    /// <summary>Gets or sets the player's replicated display name.</summary>
     public FixedString32Bytes PlayerName;
+    /// <summary>Gets or sets the player's current fish balance.</summary>
     public int FishCount;
+    /// <summary>Gets or sets the player or team selected as the betting target.</summary>
     public ulong BetTargetId;
+    /// <summary>Gets or sets the amount of fish wagered for the current round.</summary>
     public int BetAmount;
+    /// <summary>Gets or sets whether the player has submitted a bet and is ready.</summary>
     public bool IsReady;
+    /// <summary>Gets or sets the fish balance change from the most recently resolved round.</summary>
     public int LastFishDelta;
+    /// <summary>Gets or sets the player's team assignment (zero for spectator or unassigned).</summary>
     public byte AssignedTeam; // 0 = None / Spectator, 1 = Team A, 2 = Team B
 
+    /// <summary>Serializes this player's betting state for Netcode replication.</summary>
+    /// <typeparam name="T">The serializer reader or writer type used by Netcode.</typeparam>
+    /// <param name="serializer">The serializer that reads or writes every field of this structure.</param>
     public void NetworkSerialize<T>(BufferSerializer<T> serializer) where T : IReaderWriter
     {
         serializer.SerializeValue(ref ClientId);
@@ -45,6 +68,9 @@ public struct PlayerFishData : INetworkSerializable, IEquatable<PlayerFishData>
         serializer.SerializeValue(ref AssignedTeam);
     }
 
+    /// <summary>Determines whether another player state has the same values as this state.</summary>
+    /// <param name="other">The player state to compare with this instance.</param>
+    /// <returns><see langword="true"/> if every stored field is equal; otherwise, <see langword="false"/>.</returns>
     public bool Equals(PlayerFishData other)
     {
         return ClientId == other.ClientId &&
@@ -58,11 +84,15 @@ public struct PlayerFishData : INetworkSerializable, IEquatable<PlayerFishData>
     }
 }
 
+/// <summary>Maintains replicated player fish balances, betting phases, and tournament progression.</summary>
 public class TournamentBettingManager : NetworkBehaviour
 {
+    /// <summary>Gets the active tournament betting manager instance, if one exists.</summary>
     public static TournamentBettingManager Instance { get; private set; }
 
+    /// <summary>Gets the nickname selected by the local player.</summary>
     public static string LocalPlayerNickname { get; private set; } = string.Empty;
+    /// <summary>Gets whether the local client is returning to the lobby from a tournament.</summary>
     public static bool IsReturningFromTournament { get; private set; } = false;
 
     [Header("Tournament Settings")]
@@ -70,13 +100,19 @@ public class TournamentBettingManager : NetworkBehaviour
     [SerializeField] private string lobbySceneName = "Lobby";
     [SerializeField] private List<MinigameCatalogEntry> minigames = new List<MinigameCatalogEntry>();
 
+    /// <summary>Gets whether the current scene is accepting bets.</summary>
     public NetworkVariable<bool> IsBettingPhaseActive = new NetworkVariable<bool>(false);
+    /// <summary>Gets the index of the active minigame in the configured catalog.</summary>
     public NetworkVariable<int> ActiveCatalogIndex = new NetworkVariable<int>(0);
+    /// <summary>Gets the betting mode for the active minigame.</summary>
     public NetworkVariable<BettingMode> CurrentBettingMode = new NetworkVariable<BettingMode>(BettingMode.Individual);
 
+    /// <summary>Gets the replicated collection of tournament player states.</summary>
     public NetworkList<PlayerFishData> PlayersData;
 
+    /// <summary>Raised when the replicated player data collection changes.</summary>
     public event Action OnPlayersDataUpdated;
+    /// <summary>Raised on the server when every registered player is ready to play.</summary>
     public event Action OnAllPlayersReadyToPlay;
 
     private readonly Dictionary<ulong, string> customNicknamesByClient = new Dictionary<ulong, string>();
@@ -84,6 +120,7 @@ public class TournamentBettingManager : NetworkBehaviour
     private bool returningToLobbyAfterTournament = false;
     private string activeBettingSceneName = string.Empty;
 
+    /// <summary>Enforces the singleton instance and initializes persistent player data.</summary>
     private void Awake()
     {
         if (Instance != null && Instance != this)
@@ -102,11 +139,14 @@ public class TournamentBettingManager : NetworkBehaviour
         PlayersData = new NetworkList<PlayerFishData>();
     }
 
+    /// <summary>Clears the local flag indicating a return from the tournament.</summary>
     public static void ConsumeReturnToLobbyFlag()
     {
         IsReturningFromTournament = false;
     }
 
+    /// <summary>Stores the local player's trimmed nickname and submits it to the server when networked.</summary>
+    /// <param name="nickname">The desired display name; blank input clears the stored nickname.</param>
     public static void SetLocalNickname(string nickname)
     {
         if (string.IsNullOrWhiteSpace(nickname))
@@ -129,6 +169,7 @@ public class TournamentBettingManager : NetworkBehaviour
         }
     }
 
+    /// <summary>Registers network callbacks, initializes server player records, and submits the local nickname.</summary>
     public override void OnNetworkSpawn()
     {
         base.OnNetworkSpawn();
@@ -167,6 +208,7 @@ public class TournamentBettingManager : NetworkBehaviour
         }
     }
 
+    /// <summary>Removes network callbacks and player-list listeners when this network object despawns.</summary>
     public override void OnNetworkDespawn()
     {
         PlayersData.OnListChanged -= HandlePlayersListChanged;
@@ -185,17 +227,23 @@ public class TournamentBettingManager : NetworkBehaviour
         base.OnNetworkDespawn();
     }
 
+    /// <summary>Forwards a replicated player-list change to listeners of the manager's update event.</summary>
+    /// <param name="changeEvent">Details describing the change to the network player list.</param>
     private void HandlePlayersListChanged(NetworkListEvent<PlayerFishData> changeEvent)
     {
         OnPlayersDataUpdated?.Invoke();
     }
 
+    /// <summary>Registers a newly connected client when this manager is running on the server.</summary>
+    /// <param name="clientId">The network identifier of the connected client.</param>
     private void OnClientConnected(ulong clientId)
     {
         if (!IsServer) return;
         RegisterPlayerIfMissing(clientId);
     }
 
+    /// <summary>Removes a disconnected client's nickname and player record, then reevaluates betting readiness.</summary>
+    /// <param name="clientId">The network identifier of the disconnected client.</param>
     private void OnClientDisconnected(ulong clientId)
     {
         if (!IsServer) return;
@@ -216,6 +264,8 @@ public class TournamentBettingManager : NetworkBehaviour
         }
     }
 
+    /// <summary>Adds a player record for the client unless one has already been registered.</summary>
+    /// <param name="clientId">The network identifier of the client to register.</param>
     private void RegisterPlayerIfMissing(ulong clientId)
     {
         if (!IsServer) return;
@@ -247,12 +297,20 @@ public class TournamentBettingManager : NetworkBehaviour
         PlayersData.Add(newData);
     }
 
+    /// <summary>Creates a fallback player name using the supplied player index.</summary>
+    /// <param name="index">The zero-based player index used to select a letter.</param>
+    /// <returns>A fallback name in the form <c>PLAYER A</c> through <c>PLAYER Z</c>.</returns>
     private string GetFallbackPlayerName(int index)
     {
         char letter = (char)('A' + Mathf.Clamp(index, 0, 25));
         return $"PLAYER {letter}";
     }
 
+    /// <summary>Handles completed network scene loads and initializes the lobby or scene betting phase.</summary>
+    /// <param name="sceneName">The name of the scene that finished loading.</param>
+    /// <param name="loadSceneMode">The mode used to load the scene.</param>
+    /// <param name="clientsCompleted">Identifiers of clients that completed the scene load.</param>
+    /// <param name="clientsTimedOut">Identifiers of clients that timed out during the scene load.</param>
     private void OnNetworkSceneLoadCompleted(
         string sceneName,
         LoadSceneMode loadSceneMode,
@@ -277,6 +335,7 @@ public class TournamentBettingManager : NetworkBehaviour
         EvaluateSceneForBetting(sceneName);
     }
 
+    /// <summary>Resets tournament player state and loads the first configured minigame on the server.</summary>
     public void StartTournament()
     {
         if (!IsServer || minigames == null || minigames.Count == 0) return;
@@ -295,6 +354,7 @@ public class TournamentBettingManager : NetworkBehaviour
         }
     }
 
+    /// <summary>Loads the next valid tournament minigame, or returns all clients to the lobby when finished.</summary>
     public void AdvanceToNextRound()
     {
         if (!IsServer || isAdvancingRound) return;
@@ -335,12 +395,14 @@ public class TournamentBettingManager : NetworkBehaviour
         }
     }
 
+    /// <summary>Sets the local return-to-lobby flag on each connected client.</summary>
     [Rpc(SendTo.Everyone)]
     private void NotifyReturningToLobbyRpc()
     {
         IsReturningFromTournament = true;
     }
 
+    /// <summary>Restores every registered player to their starting balance and initial tournament state.</summary>
     private void ResetAllPlayersForNewTournament()
     {
         if (!IsServer) return;
@@ -358,6 +420,8 @@ public class TournamentBettingManager : NetworkBehaviour
         }
     }
 
+    /// <summary>Activates or clears betting state according to whether the supplied scene is in the catalog.</summary>
+    /// <param name="sceneName">The loaded scene name to evaluate against the configured minigames.</param>
     public void EvaluateSceneForBetting(string sceneName)
     {
         if (!IsServer) return;
@@ -408,6 +472,8 @@ public class TournamentBettingManager : NetworkBehaviour
         }
     }
 
+    /// <summary>Clears player readiness and bets and prepares targets for the specified betting mode.</summary>
+    /// <param name="mode">The betting mode that determines each player's initial target.</param>
     private void ResetPlayersBettingState(BettingMode mode)
     {
         if (!IsServer) return;
@@ -423,6 +489,9 @@ public class TournamentBettingManager : NetworkBehaviour
         }
     }
 
+    /// <summary>Assigns players to the supplied teams and opens the team betting phase on the server.</summary>
+    /// <param name="teamAClientIds">Client identifiers assigned to Team A; may be <see langword="null"/>.</param>
+    /// <param name="teamBClientIds">Client identifiers assigned to Team B; may be <see langword="null"/>.</param>
     public void RegisterTeamsAndOpenBetting(IList<ulong> teamAClientIds, IList<ulong> teamBClientIds)
     {
         if (!IsServer) return;
@@ -472,6 +541,9 @@ public class TournamentBettingManager : NetworkBehaviour
         IsBettingPhaseActive.Value = true;
     }
 
+    /// <summary>Receives, sanitizes, and stores a player's custom display name on the server.</summary>
+    /// <param name="customName">The display name submitted by the player.</param>
+    /// <param name="rpcParams">Netcode metadata identifying the sending client.</param>
     [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
     public void SubmitPlayerNameRpc(string customName, RpcParams rpcParams = default)
     {
@@ -498,6 +570,10 @@ public class TournamentBettingManager : NetworkBehaviour
         }
     }
 
+    /// <summary>Records the sender's bet and marks them ready, enforcing current betting target rules.</summary>
+    /// <param name="targetId">The requested target, used when team spectators may choose a team.</param>
+    /// <param name="betAmount">The requested wager, clamped to the sender's fish balance.</param>
+    /// <param name="rpcParams">Netcode metadata identifying the sending client.</param>
     [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
     public void SubmitBetAndReadyRpc(ulong targetId, int betAmount, RpcParams rpcParams = default)
     {
@@ -542,6 +618,7 @@ public class TournamentBettingManager : NetworkBehaviour
         CheckIfAllReady();
     }
 
+    /// <summary>Closes betting and notifies listeners once all registered players have submitted their bets.</summary>
     private void CheckIfAllReady()
     {
         if (!IsServer || PlayersData.Count == 0) return;
@@ -559,6 +636,8 @@ public class TournamentBettingManager : NetworkBehaviour
         OnAllPlayersReadyToPlay?.Invoke();
     }
 
+    /// <summary>Applies individual-minigame winnings or losses to all player balances on the server.</summary>
+    /// <param name="winnerClientId">The network identifier of the winning player.</param>
     public void ResolveIndividualMinigame(ulong winnerClientId)
     {
         if (!IsServer) return;
@@ -576,6 +655,8 @@ public class TournamentBettingManager : NetworkBehaviour
         }
     }
 
+    /// <summary>Applies team-minigame winnings or losses to all player balances on the server.</summary>
+    /// <param name="winningTeam">The identifier of the team that won.</param>
     public void ResolveTeamMinigame(byte winningTeam)
     {
         if (!IsServer) return;
@@ -595,6 +676,10 @@ public class TournamentBettingManager : NetworkBehaviour
         }
     }
 
+    /// <summary>Finds the replicated state for a client identifier.</summary>
+    /// <param name="clientId">The client whose player data should be retrieved.</param>
+    /// <param name="data">Receives the matching player state, or the default value when no record exists.</param>
+    /// <returns><see langword="true"/> if a matching player record was found; otherwise, <see langword="false"/>.</returns>
     public bool TryGetPlayerData(ulong clientId, out PlayerFishData data)
     {
         if (PlayersData != null)
@@ -613,6 +698,8 @@ public class TournamentBettingManager : NetworkBehaviour
         return false;
     }
 
+    /// <summary>Gets the catalog entry selected by the active minigame index.</summary>
+    /// <returns>The active minigame entry, or <see langword="null"/> if the index is invalid.</returns>
     public MinigameCatalogEntry GetCurrentMinigameInfo()
     {
         int idx = ActiveCatalogIndex.Value;

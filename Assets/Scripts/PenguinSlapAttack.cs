@@ -2,6 +2,7 @@ using System.Collections;
 using Unity.Netcode;
 using UnityEngine;
 
+/// <summary>Implements a server-authoritative slap attack with range checks, cooldowns, and replicated stun state.</summary>
 [DisallowMultipleComponent]
 [RequireComponent(typeof(PlayerController))]
 public class PenguinSlapAttack : NetworkBehaviour
@@ -33,8 +34,10 @@ public class PenguinSlapAttack : NetworkBehaviour
     private Animator animator;
     private float nextAttackTime;
 
+    /// <summary>Gets whether this player is currently stunned.</summary>
     public bool IsStunned => isStunned.Value;
 
+    /// <summary>Caches the player's animator for slap and stun animation updates.</summary>
     private void Awake()
     {
         animator = GetComponentInChildren<Animator>();
@@ -44,6 +47,7 @@ public class PenguinSlapAttack : NetworkBehaviour
         }
     }
 
+    /// <summary>Subscribes to replicated stun changes and synchronizes the initial stun animation.</summary>
     public override void OnNetworkSpawn()
     {
         base.OnNetworkSpawn();
@@ -51,12 +55,14 @@ public class PenguinSlapAttack : NetworkBehaviour
         UpdateStunnedAnimation(isStunned.Value);
     }
 
+    /// <summary>Unsubscribes from replicated stun changes when this network object despawns.</summary>
     public override void OnNetworkDespawn()
     {
         isStunned.OnValueChanged -= OnStunnedChanged;
         base.OnNetworkDespawn();
     }
 
+    /// <summary>Requests a slap from the server when this spawned player is eligible to attack.</summary>
     public void RequestSlap()
     {
         if (!IsOwner || !IsSpawned || IsStunned)
@@ -67,6 +73,8 @@ public class PenguinSlapAttack : NetworkBehaviour
         RequestSlapServerRpc();
     }
 
+    /// <summary>Validates an owner's slap request, starts the cooldown, broadcasts the animation, and schedules hit resolution.</summary>
+    /// <param name="rpcParams">Netcode metadata identifying the requesting client.</param>
     [ServerRpc]
     private void RequestSlapServerRpc(ServerRpcParams rpcParams = default)
     {
@@ -82,6 +90,7 @@ public class PenguinSlapAttack : NetworkBehaviour
         StartCoroutine(ResolveHitAfterDelay());
     }
 
+    /// <summary>Plays the slap animation on each client.</summary>
     [ClientRpc]
     private void PlaySlapClientRpc()
     {
@@ -91,6 +100,8 @@ public class PenguinSlapAttack : NetworkBehaviour
         }
     }
 
+    /// <summary>Waits for the configured hit delay and then checks for a valid player in front.</summary>
+    /// <returns>An enumerator that yields until the hit delay has elapsed.</returns>
     private IEnumerator ResolveHitAfterDelay()
     {
         if (hitDelay > 0f)
@@ -101,6 +112,7 @@ public class PenguinSlapAttack : NetworkBehaviour
         TryHitPlayerInFront();
     }
 
+    /// <summary>Finds the nearest eligible player within the slap range and facing arc and applies a stun.</summary>
     private void TryHitPlayerInFront()
     {
         PenguinSlapAttack[] players = FindObjectsByType<PenguinSlapAttack>();
@@ -141,6 +153,7 @@ public class PenguinSlapAttack : NetworkBehaviour
         closestTarget?.ApplyStun();
     }
 
+    /// <summary>Applies a replicated stun on the server and starts its duration timer.</summary>
     private void ApplyStun()
     {
         if (!IsServer || isStunned.Value)
@@ -152,17 +165,24 @@ public class PenguinSlapAttack : NetworkBehaviour
         StartCoroutine(RemoveStunAfterDelay());
     }
 
+    /// <summary>Waits for the stun duration and then clears the replicated stun state.</summary>
+    /// <returns>An enumerator that yields until the stun duration has elapsed.</returns>
     private IEnumerator RemoveStunAfterDelay()
     {
         yield return new WaitForSeconds(stunDuration);
         isStunned.Value = false;
     }
 
+    /// <summary>Updates the stun animation when the replicated stun state changes.</summary>
+    /// <param name="previousValue">The stun state before the network variable changed.</param>
+    /// <param name="newValue">The new stun state.</param>
     private void OnStunnedChanged(bool previousValue, bool newValue)
     {
         UpdateStunnedAnimation(newValue);
     }
 
+    /// <summary>Sets the animator's stun flag to match the supplied state.</summary>
+    /// <param name="stunned"><see langword="true"/> to show the stunned animation; otherwise, <see langword="false"/>.</param>
     private void UpdateStunnedAnimation(bool stunned)
     {
         if (animator != null)
@@ -171,6 +191,7 @@ public class PenguinSlapAttack : NetworkBehaviour
         }
     }
 
+    /// <summary>Draws the configured slap radius and forward-facing attack arc when this object is selected.</summary>
     private void OnDrawGizmosSelected()
     {
         Vector3 origin = transform.TransformPoint(hitOriginOffset);
